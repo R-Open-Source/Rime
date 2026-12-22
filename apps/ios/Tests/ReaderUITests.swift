@@ -5,6 +5,13 @@ final class ReaderUITests: XCTestCase {
     func testReadBookmarkAndRestart() throws {
         continueAfterFailure = false
         let app = XCUIApplication()
+        addTeardownBlock { [weak self] in
+            guard (self?.testRun?.failureCount ?? 0) > 0, app.state == .runningForeground else { return }
+            // Only rRead controls in this fixture app. Avoid keyboard and system UI dumps.
+            let controls = app.descendants(matching: .any).allElementsBoundByIndex
+                .filter { !$0.identifier.isEmpty || $0.elementType == .button || $0.elementType == .menuItem }
+            print("rRead controls:", controls.prefix(35).map { "\($0.identifier) [\($0.label.prefix(40))]" })
+        }
         app.launchArguments = ["-AppleLanguages", "(zh-Hans)", "-AppleLocale", "zh_CN"]
         app.launch()
         let empty = app.buttons["import-first"]
@@ -38,25 +45,23 @@ final class ReaderUITests: XCTestCase {
         tap("shelf", in: app)
         XCTAssertTrue(app.buttons["resume"].waitForExistence(timeout: 8))
         capture("shelf")
-        tap("resume-more", in: app)
-        menuItem("rename-book", label: "重命名", in: app)
+        control("resume-more", in: app).tap()
+        control("rename-book", label: "重命名", in: app).tap()
         tap("clear-title", in: app)
         let field = app.textFields["title-field"]
         XCTAssertTrue(field.waitForExistence(timeout: 8))
         field.tap()
         field.typeText("Ferry")
         tap("save-title", in: app)
-        let renamed = app.buttons.matching(NSPredicate(format: "label CONTAINS[c] %@", "Ferry")).firstMatch
+        let renamed = app.buttons.matching(NSPredicate(
+            format: "identifier == %@ AND label CONTAINS[c] %@", "resume", "Ferry"
+        )).firstMatch
         XCTAssertTrue(renamed.waitForExistence(timeout: 8))
-        tap("resume-more", in: app)
-        menuItem("delete-book", label: "删除", in: app)
-        let confirm = app.alerts.buttons["移至最近删除"]
-        XCTAssertTrue(confirm.waitForExistence(timeout: 8))
-        confirm.tap()
+        control("resume-more", in: app).tap()
+        control("delete-book", label: "删除", in: app).tap()
+        control("移至最近删除", in: app).tap()
         XCTAssertTrue(app.buttons["undo-trash"].waitForExistence(timeout: 8))
-        let trash = app.segmentedControls.buttons["最近删除"]
-        XCTAssertTrue(trash.waitForExistence(timeout: 8))
-        trash.tap()
+        control("最近删除", in: app).tap()
         tap("restore-book", in: app)
         XCTAssertTrue(renamed.waitForExistence(timeout: 8))
         app.terminate()
@@ -67,12 +72,14 @@ final class ReaderUITests: XCTestCase {
         XCTAssertTrue(app.buttons["unmark"].waitForExistence(timeout: 8))
     }
 
-    private func menuItem(_ identifier: String, label: String, in app: XCUIApplication) {
+    // SwiftUI can expose a Menu or a segmented button under different
+    // element types on iPhone and iPad. Use the identifier and visible text.
+    private func control(_ identifier: String, label: String? = nil, in app: XCUIApplication) -> XCUIElement {
         let item = app.descendants(matching: .any).matching(
-            NSPredicate(format: "identifier == %@ OR label == %@", identifier, label)
+            NSPredicate(format: "identifier == %@ OR label == %@", identifier, label ?? identifier)
         ).firstMatch
-        XCTAssertTrue(item.waitForExistence(timeout: 8))
-        item.tap()
+        XCTAssertTrue(item.waitForExistence(timeout: 12), "Missing control \(identifier)")
+        return item
     }
 
     private func tap(_ name: String, in app: XCUIApplication) {

@@ -24,13 +24,22 @@ xcrun simctl boot "$sim"
 trap 'xcrun simctl shutdown "$sim" || true' EXIT
 xcrun simctl bootstatus "$sim" -b
 xcrun simctl status_bar "$sim" override --time 9:41 --batteryState charged --batteryLevel 100
-args=(-quiet -project apps/ios/rRead.xcodeproj -scheme rRead -destination "platform=iOS Simulator,id=$sim"
+args=(-project apps/ios/rRead.xcodeproj -scheme rRead -destination "platform=iOS Simulator,id=$sim"
     -configuration Debug -parallel-testing-enabled NO -derivedDataPath "$RUNNER_TEMP/ios-simulator"
     ONLY_ACTIVE_ARCH=YES)
 current=$(awk '/CURRENT_PROJECT_VERSION = / { print int($3); exit }' apps/ios/rRead.xcodeproj/project.pbxproj)
 previous=$((current-1))
 (( previous > 0 ))
-xcodebuild "${args[@]}" CURRENT_PROJECT_VERSION="$previous" -resultBundlePath "$base.xcresult" test
+# Keep CI logs small but retain the failed XCTest operation and control list.
+# Full xcresult bundles stay on the disposable runner.
+if ! xcodebuild "${args[@]}" CURRENT_PROJECT_VERSION="$previous" -resultBundlePath "$base.xcresult" test >"$base-tests.log" 2>&1; then
+    tail -120 "$base-tests.log"
+    if [[ -d "$base.xcresult" ]]; then
+        xcrun xcresulttool get test-results summary --path "$base.xcresult" || true
+    fi
+    exit 1
+fi
+grep -E 'Test Case .*passed|TEST SUCCEEDED' "$base-tests.log" || true
 xcrun xcresulttool export attachments --path "$base.xcresult" --output-path "$base-attachments"
 python3 scripts/ios-check.py screens "$base-attachments" "$RUNNER_TEMP/store-screens" "$model"
 
@@ -45,7 +54,7 @@ version() {
 }
 [[ $(version) == "$previous" ]]
 snapshot > "$base-before.json"
-xcodebuild "${args[@]}" CURRENT_PROJECT_VERSION="$current" build
+xcodebuild -quiet "${args[@]}" CURRENT_PROJECT_VERSION="$current" build
 xcrun simctl install "$sim" "$RUNNER_TEMP/ios-simulator/Build/Products/Debug-iphonesimulator/rRead.app"
 [[ $(version) == "$current" ]]
 xcrun simctl launch "$sim" "$bundle"

@@ -64,6 +64,7 @@ struct Bookshelf: View {
                     if store.filter != .trash, let active = shelf.first(where: \.started) ?? shelf.first {
                         ZStack(alignment: .topTrailing) {
                             Button { store.open(active) } label: { latest(active) }
+                                .accessibilityLabel("\(active.title)，\(active.status)，\(active.started ? "继续阅读" : "开始阅读")")
                                 .accessibilityIdentifier("resume")
                                 .contextMenu { actions(for: active) }
                             options(active, hero: true).padding(6)
@@ -286,6 +287,7 @@ private struct RenameBook: View {
                 Section {
                     HStack {
                         TextField("请输入书名", text: $title)
+                            .autocorrectionDisabled()
                             .focused($focused).onSubmit(commit).accessibilityIdentifier("title-field")
                         if !title.isEmpty {
                             Button { title = ""; focused = true } label: {
