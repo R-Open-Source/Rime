@@ -1,7 +1,9 @@
 //! Run against a disposable, initially empty server. This test uploads only a generated book.
 use rread_core::{Library, Location, SyncConfig, sha_file};
-use rread_protocol::{BLOCK, Catalog, Meta, Upload, digest, encode};
+use rread_protocol::{BLOCK, Catalog, Meta, Progress, Upload, digest, encode};
+use rusqlite::{Connection, params};
 use std::{env, fs, io::Write};
+use uuid::Uuid;
 
 #[test]
 #[ignore = "requires an empty disposable rRead server"]
@@ -89,6 +91,45 @@ fn two_devices() -> anyhow::Result<()> {
     assert_eq!(a.book(id)?.position, pos(0));
     assert_eq!(a.book(id)?.revision, 3);
     assert_eq!(b.sync(&cfg)?.received_bytes, 0);
+
+    // The server commits, but the app is killed before it can consume the reply.
+    // Leave the exact in-flight operation on disk, then advance again while offline.
+    a.save(id, pos(1))?;
+    drop(a);
+    let state = Connection::open(root.path().join("a/library.sqlite3"))?;
+    let lost = state.query_row(
+        "SELECT seq,revision,(SELECT val FROM settings WHERE key='device') FROM books WHERE id=?",
+        [id],
+        |row| {
+            Ok(Progress {
+                device: row.get(2)?,
+                seq: row.get(0)?,
+                base: row.get(1)?,
+                op: Uuid::new_v4().to_string(),
+                position: pos(1),
+            })
+        },
+    )?;
+    state.execute(
+        "INSERT INTO outbox(book,payload) VALUES(?,?)",
+        params![id, serde_json::to_string(&lost)?],
+    )?;
+    drop(state);
+    let response = ureq::put(format!("{url}/{id}/progress"))
+        .header("authorization", &token)
+        .send_json(&lost)?;
+    assert_eq!(response.status().as_u16(), 200);
+    drop(response);
+    let mut a = Library::open(root.path().join("a"))?;
+    let latest = Location { part: 2, offset: 2 };
+    a.save(id, latest)?;
+    let recovery = a.sync(&cfg)?;
+    assert_eq!((recovery.sent_bytes, recovery.conflicts), (0, 0));
+    assert_eq!(a.book(id)?.revision, 5);
+    assert!(!a.book(id)?.dirty);
+    b.sync(&cfg)?;
+    assert_eq!(b.book(id)?.position, latest);
+    assert_eq!(b.book(id)?.revision, 5);
     let comic = root.path().join("三帧.cbz");
     let mut zip = zip::ZipWriter::new(fs::File::create(&comic)?);
     for n in 1..=3 {
@@ -116,7 +157,7 @@ fn two_devices() -> anyhow::Result<()> {
         .is_err()
     );
     println!(
-        "Verified {} bytes, resumed after {BLOCK}, sent {} bytes, restored rev 3",
+        "Verified {} bytes, resumed after {BLOCK}, sent {} bytes, recovered lost reply at rev 5",
         book.bytes, sent.sent_bytes
     );
     Ok(())
