@@ -50,15 +50,15 @@ pico-cli emulator list
 
 ## iPhone 和 iPad
 
-工程支持 iOS 17 及以上，当前为 Apple Silicon 模拟器和 ARM64 真机生成静态库。需要完整的 Xcode 和 iOS SDK。
+工程支持 iOS 17 及以上，构建脚本为当前 Mac 上的模拟器生成对应架构的静态库，真机始终使用 ARM64。需要完整的 Xcode 和 iOS SDK。
 
 ~~~sh
-rustup target add aarch64-apple-ios-sim aarch64-apple-ios
+rustup target add aarch64-apple-ios "$(./scripts/ios.sh --simulator-target)"
 ./scripts/ios.sh
 open apps/ios/rRead.xcodeproj
 ~~~
 
-选择 `rRead` scheme 和模拟器即可运行。真机运行时在 Xcode 中选择自己的开发团队并使用可用的 Bundle ID。无签名构建与界面回归可参考 [iOS 验证任务](../.github/workflows/ios.yml)。修改 Rust 移动接口后重新执行相应的构建脚本。自动生成的 Swift、Kotlin、头文件和本地库均在 `apps/generated` 下。
+选择 `rRead` scheme 和模拟器即可运行。真机运行时在 Xcode 中选择自己的开发团队并使用可用的 Bundle ID。无签名构建与界面回归可参考 [iOS 验证任务](../.github/workflows/ios.yml)。任务默认使用 Apple Silicon。遇到 Mac 构建机排队超时，可在手动触发时选中 `intel_mac`，执行同一套界面和归档验证。修改 Rust 移动接口后重新执行相应的构建脚本。自动生成的 Swift、Kotlin、头文件和本地库均在 `apps/generated` 下。
 
 ## 连接同一书库
 

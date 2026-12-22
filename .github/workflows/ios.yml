@@ -1,11 +1,17 @@
 name: iOS verification
-on: workflow_dispatch
+on:
+  workflow_dispatch:
+    inputs:
+      intel_mac:
+        description: Use an Intel simulator host when the Apple Silicon queue is unavailable
+        type: boolean
+        default: false
 permissions:
   contents: read
 
 jobs:
   ios:
-    runs-on: macos-15
+    runs-on: ${{ inputs.intel_mac && 'macos-15-intel' || 'macos-15' }}
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
@@ -15,14 +21,14 @@ jobs:
         run: |
           xcode=$(ls -d /Applications/Xcode_26*.app | sort -V | tail -1)
           if [[ -n "$xcode" ]]; then echo "DEVELOPER_DIR=$xcode/Contents/Developer" >> "$GITHUB_ENV"; fi
-      - name: Build the shared library for ARM64 simulator and device
+      - name: Build the shared library for the host simulator and ARM64 device
         id: bridge
         run: |
           xcodebuild -version
           xcrun simctl list devices available
           rustup update stable --no-self-update
           rustup default stable
-          rustup target add aarch64-apple-ios aarch64-apple-ios-sim
+          rustup target add aarch64-apple-ios "$(./scripts/ios.sh --simulator-target)"
           ./scripts/ios.sh
       - name: Archive the device app and check resources without signing
         run: ./scripts/ios-archive.sh "$RUNNER_TEMP/rRead.xcarchive"

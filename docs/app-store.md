@@ -9,7 +9,7 @@ rRead 是个人文件阅读器。用户在「文件」中选择自己的文稿�
 使用带 iOS 26 或更新 SDK 的完整 Xcode，并在仓库根目录执行下列命令。[Apple 构建要求](https://developer.apple.com/support/upcoming-requirements/)
 
 ~~~sh
-rustup target add aarch64-apple-ios aarch64-apple-ios-sim
+rustup target add aarch64-apple-ios "$(./scripts/ios.sh --simulator-target)"
 ./scripts/ios.sh
 mkdir -p dist
 ./scripts/ios-archive.sh "$PWD/dist/rRead-check.xcarchive"
