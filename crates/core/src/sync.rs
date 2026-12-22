@@ -1,5 +1,5 @@
 //! Blocking sync engine. Hosts run this on a worker, using a separate SQLite connection.
-use crate::{Book, Library, sha_file};
+use crate::{Book, FIELDS, Library, read_book, sha_file};
 use anyhow::{Context, Result, ensure};
 use rread_protocol::*;
 use rusqlite::{OptionalExtension, params};
@@ -100,6 +100,24 @@ impl Library {
         self.flush_progress(&remote, &self.book(id)?)?;
         self.push_marks(&remote, id)
     }
+    /// An offline reader can move a book to the trash straight after reading.
+    /// Push outstanding records for those known originals, without registering
+    /// a discarded import or sending its contents to the server.
+    fn sync_books(&self) -> Result<Vec<(Book, bool)>> {
+        let mut query = self.db.prepare(&format!(
+            "SELECT {FIELDS}, u.book IS NOT NULL AS known FROM books
+             LEFT JOIN uploaded u ON u.book=books.id
+             WHERE NOT EXISTS(SELECT 1 FROM shelf WHERE book=books.id AND trashed)
+                OR (u.book IS NOT NULL AND
+                    (books.dirty OR EXISTS(SELECT 1 FROM marks WHERE book=books.id AND dirty)
+                     OR EXISTS(SELECT 1 FROM outbox WHERE book=books.id)))
+             ORDER BY books.touched DESC, books.rowid DESC"
+        ))?;
+        Ok(query
+            .query_map([], |row| Ok((read_book(row)?, row.get("known")?)))?
+            .collect::<rusqlite::Result<_>>()?)
+    }
+
     pub fn sync(&mut self, cfg: &SyncConfig) -> Result<SyncReport> {
         let lock = OpenOptions::new()
             .create(true)
@@ -109,11 +127,18 @@ impl Library {
         lock.try_lock().context("正在同步")?;
         let remote = Remote::new(cfg)?;
         let mut report = SyncReport::default();
+        let first = remote.catalog(i64::MAX)?;
+        // Older clients skipped entries from the trash while advancing their
+        // original cursor. Replay metadata once on upgrade, reusing local files.
+        let cursor_key = if first.shelf_edits {
+            "shelf_cursor"
+        } else {
+            "cursor"
+        };
         let mut cursor = self
-            .setting("cursor")?
+            .setting(cursor_key)?
             .unwrap_or_else(|| "0".into())
             .parse::<i64>()?;
-        let first = remote.catalog(cursor)?;
         Uuid::parse_str(&first.server)?;
         let binding = format!("{}#{}", remote.base, first.server);
         if let Some(old) = self.setting("binding")? {
@@ -134,12 +159,7 @@ impl Library {
         );
         let mut uploads = Vec::new();
         // Register originals and send small records before transferring any large files.
-        for b in self.books()? {
-            let uploaded = self.db.query_row(
-                "SELECT EXISTS(SELECT 1 FROM uploaded WHERE book=?)",
-                [&b.id],
-                |r| r.get::<_, bool>(0),
-            )?;
+        for (b, uploaded) in self.sync_books()? {
             if !uploaded {
                 let meta = Meta {
                     id: b.id.clone(),
@@ -171,20 +191,8 @@ impl Library {
             self.flush_progress(&remote, &b)?;
             self.push_marks(&remote, &b.id)?;
         }
-        for (id, edit) in pending {
-            let mut response = remote
-                .agent
-                .put(format!("{}/{id}/shelf", remote.base))
-                .header("authorization", &remote.auth)
-                .config()
-                .http_status_as_error(false)
-                .build()
-                .send_json(&edit)?;
-            let status = response.status().as_u16();
-            ensure!(matches!(status, 200 | 409), "书架修改未被接受 ({status})");
-            let current: ShelfState = response.body_mut().read_json()?;
-            self.merge_shelf(&id, &current, None, Some(&edit))?;
-            report.shelf_conflicts += u32::from(status == 409);
+        if self.push_shelf(&remote, pending, &mut report)? {
+            self.push_shelf(&remote, self.pending_shelf()?, &mut report)?;
         }
         for (meta, offset) in uploads {
             self.upload(&remote, &meta, offset, &mut report)?;
@@ -197,20 +205,23 @@ impl Library {
                     entry.meta.valid() && entry.cursor > cursor,
                     "无效的远端书目"
                 );
-                if entry.shelf.trashed || entry.ready {
-                    self.merge_shelf(&entry.meta.id, &entry.shelf, Some(&entry.meta), None)?;
-                }
-                if entry.ready && !entry.shelf.trashed {
-                    let id = &entry.meta.id;
+                let id = &entry.meta.id;
+                ensure!(entry.shelf.valid(), "服务器返回的书架信息无效");
+                if entry.shelf.trashed {
+                    self.merge_shelf(id, &entry.shelf, Some(&entry.meta), None)?;
+                } else if entry.ready {
                     if !self.original(id)?.exists() || self.book(id).is_err() {
                         self.download(&remote, &entry.meta, &mut report)?;
                     }
+                    // Keep the remote trash entry visible until a restored
+                    // original has arrived and passed its integrity check.
+                    self.merge_shelf(id, &entry.shelf, Some(&entry.meta), None)?;
                     self.record_uploaded(id)?;
                     self.pull_state(&remote, entry)?;
                 }
                 self.db.execute(
-                    "INSERT OR REPLACE INTO settings(key,val) VALUES('cursor',?)",
-                    [entry.cursor.to_string()],
+                    "INSERT OR REPLACE INTO settings(key,val) VALUES(?,?)",
+                    params![cursor_key, entry.cursor.to_string()],
                 )?;
                 cursor = entry.cursor;
             }
@@ -225,6 +236,35 @@ impl Library {
             |r| r.get(0),
         )?;
         Ok(report)
+    }
+    fn push_shelf(
+        &self,
+        remote: &Remote,
+        pending: Vec<(String, ShelfEdit)>,
+        report: &mut SyncReport,
+    ) -> Result<bool> {
+        let mut needs_followup = false;
+        for (id, desired) in pending {
+            let edit = self.freeze_shelf(&id, &desired)?;
+            let mut response = remote
+                .agent
+                .put(format!("{}/{id}/shelf", remote.base))
+                .header("authorization", &remote.auth)
+                .config()
+                .http_status_as_error(false)
+                .build()
+                .send_json(&edit)?;
+            let status = response.status().as_u16();
+            ensure!(matches!(status, 200 | 409), "书架修改未被接受 ({status})");
+            let current: ShelfState = response.body_mut().read_json()?;
+            // On success, replay a newer local change against the acknowledged
+            // version. A conflicting edit from a different client still wins.
+            let sent = if status == 409 { &desired } else { &edit };
+            self.merge_shelf(&id, &current, None, Some(sent))?;
+            needs_followup |= status == 200 && desired != edit;
+            report.shelf_conflicts += u32::from(status == 409);
+        }
+        Ok(needs_followup)
     }
     fn record_uploaded(&self, id: &str) -> Result<()> {
         self.db

@@ -239,14 +239,18 @@ final class BookStore: ObservableObject {
                     }
                     return (try db.books(), status)
                 }.value
-                if !busy && !queued { books = newBooks }
-                if let current = reading, let book = books.first(where: { $0.id == current.book.id }) {
-                    reading?.book = book
+                if !busy && !queued {
+                    if filter == .trash, books.contains(where: { $0.cloudOnly }),
+                       !newBooks.contains(where: { $0.trashed }) { filter = .all }
+                    books = newBooks
+                    if let current = reading, let book = books.first(where: { $0.id == current.book.id }) {
+                        reading?.book = book
+                    }
+                    if let old = recentlyRemoved, !books.contains(where: { $0.id == old.id && $0.trashed }) {
+                        recentlyRemoved = nil
+                    }
+                    if !message.isEmpty && recentlyRemoved == nil { notice = message }
                 }
-                if let old = recentlyRemoved, !newBooks.contains(where: { $0.id == old.id && $0.trashed }) {
-                    recentlyRemoved = nil
-                }
-                if !message.isEmpty && recentlyRemoved == nil { notice = message }
             } catch {
                 notice = "待同步 · \(error.localizedDescription)"
             }

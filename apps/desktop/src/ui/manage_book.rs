@@ -434,7 +434,8 @@ impl Reader {
                     ),
             );
         } else {
-            card=card.child(label("同步后，所有设备都会将这本书移至“最近删除”。书签和阅读进度会保留，可随时恢复。不会删除导入时选择的源文件。",14.,p.muted).line_height(px(23.)));
+            let message = "同步后，所有设备都会将这本书移至“最近删除”。书签和阅读进度会保留，可随时恢复。不会删除导入时选择的源文件。";
+            card = card.child(label(message, 14., p.muted).line_height(px(23.)));
         }
         let enabled = !rename || self.rename_valid();
         let (bg, fg) = if rename {

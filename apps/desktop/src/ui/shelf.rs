@@ -659,7 +659,7 @@ impl Reader {
             .filter(|(_, b)| in_group(self.filter, b) && b.title.to_lowercase().contains(&q))
             .map(|(i, _)| i)
             .collect::<Vec<_>>();
-        if self.appearance.reverse {
+        if self.filter != 4 && self.appearance.reverse {
             items.reverse();
         }
         let limit = if self.appearance.list || self.filter == 4 {
@@ -697,7 +697,7 @@ impl Reader {
                     .mb_2()
                     .child(
                         label(
-                            format!("将本机全部书籍和进度同步到 {}，本次启动有效。", cfg.server),
+                            format!("将原书、书签和进度同步到 {}。改名、删除和恢复也会同步。本次连接仅在应用运行期间有效。", cfg.server),
                             13.,
                             p.ink,
                         )

@@ -3,40 +3,62 @@
 use super::*;
 use rread_protocol::{Meta, ShelfEdit, ShelfState, valid_title};
 
+fn field(edit: &ShelfEdit) -> &'static str {
+    match edit {
+        ShelfEdit::Rename { .. } => "title",
+        ShelfEdit::Trash { .. } => "trash",
+    }
+}
+
 impl Library {
     /// Active books plus the recycle bin, including metadata-only entries.
     /// Normal clients that request books() never see removed books.
     pub fn inventory(&self) -> Result<Vec<Book>> {
         let mut q = self.db.prepare(&format!(
-            "SELECT {FIELDS} FROM books ORDER BY touched DESC,rowid DESC"
+            "SELECT {FIELDS},s.changed AS removed_at FROM books
+             LEFT JOIN (SELECT book,changed FROM shelf WHERE trashed) s ON s.book=books.id
+             ORDER BY books.touched DESC,books.rowid DESC"
         ))?;
-        let mut books = q
-            .query_map([], read_book)?
-            .collect::<rusqlite::Result<Vec<_>>>()?;
+        let mut books = Vec::new();
+        let mut removed = Vec::<(f64, Book)>::new();
+        let mut rows = q.query([])?;
+        while let Some(row) = rows.next()? {
+            let book = read_book(row)?;
+            if book.trashed {
+                removed.push((row.get("removed_at")?, book));
+            } else {
+                books.push(book);
+            }
+        }
         let mut q = self.db.prepare(
-            "SELECT remote_meta,title FROM shelf WHERE remote_meta IS NOT NULL
+            "SELECT remote_meta,title,changed FROM shelf WHERE remote_meta IS NOT NULL
              AND NOT EXISTS(SELECT 1 FROM books WHERE id=shelf.book) ORDER BY changed DESC",
         )?;
         let mut rows = q.query([])?;
         while let Some(row) = rows.next()? {
             let meta: Meta = serde_json::from_str(&row.get::<_, String>(0)?)?;
-            books.push(Book {
-                id: meta.id,
-                title: row.get::<_, Option<String>>(1)?.unwrap_or(meta.title),
-                format: meta.format,
-                parts: meta.parts,
-                bytes: meta.bytes,
-                trashed: true,
-                cloud_only: true,
-                position: Location::default(),
-                progress: 0.,
-                section: String::new(),
-                revision: 0,
-                dirty: false,
-                mark_count: 0,
-                conflict: None,
-            });
+            removed.push((
+                row.get(2)?,
+                Book {
+                    id: meta.id,
+                    title: row.get::<_, Option<String>>(1)?.unwrap_or(meta.title),
+                    format: meta.format,
+                    parts: meta.parts,
+                    bytes: meta.bytes,
+                    trashed: true,
+                    cloud_only: true,
+                    position: Location::default(),
+                    progress: 0.,
+                    section: String::new(),
+                    revision: 0,
+                    dirty: false,
+                    mark_count: 0,
+                    conflict: None,
+                },
+            ));
         }
+        removed.sort_by(|a, b| b.0.total_cmp(&a.0));
+        books.extend(removed.into_iter().map(|(_, book)| book));
         Ok(books)
     }
 
@@ -79,7 +101,7 @@ impl Library {
         Ok(())
     }
 
-    /// Select modifications after registration. A book discarded before its
+    /// Select modifications for the next sync. A book discarded before its
     /// first upload never leaves this device solely to announce its deletion.
     pub(crate) fn pending_shelf(&self) -> Result<Vec<(String, ShelfEdit)>> {
         let mut q = self.db.prepare(
@@ -111,6 +133,22 @@ impl Library {
             }
         }
         Ok(changes)
+    }
+
+    /// Only the holder of sync.lock accesses this outbox. A lost response
+    /// must be reconciled before submitting a later change to the same field.
+    pub(crate) fn freeze_shelf(&self, id: &str, desired: &ShelfEdit) -> Result<ShelfEdit> {
+        let key = field(desired);
+        self.db.execute(
+            "INSERT OR IGNORE INTO shelf_outbox(book,field,payload) VALUES(?,?,?)",
+            params![id, key, serde_json::to_string(desired)?],
+        )?;
+        let payload: String = self.db.query_row(
+            "SELECT payload FROM shelf_outbox WHERE book=? AND field=?",
+            params![id, key],
+            |row| row.get(0),
+        )?;
+        Ok(serde_json::from_str(&payload)?)
     }
 
     /// A newer local edit may arrive during an HTTP request. Acknowledge only
@@ -154,6 +192,12 @@ impl Library {
               WHERE book=?1 AND trash_version<=?4 AND (NOT trash_dirty OR ?2 IS NOT NULL)",
             params![id, trash, remote.trashed, remote.trash_version],
         )?;
+        if let Some(edit) = sent {
+            tx.execute(
+                "DELETE FROM shelf_outbox WHERE book=? AND field=?",
+                params![id, field(edit)],
+            )?;
+        }
         if let Some(meta) = meta {
             let json = if remote.trashed {
                 Some(serde_json::to_string(meta)?)

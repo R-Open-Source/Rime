@@ -1,13 +1,13 @@
-//! Run against a disposable, initially empty server. This test uploads only a generated book.
+//! Run against a disposable, initially empty server. Only generated books are uploaded.
 use rread_core::{Library, Location, SyncConfig, sha_file};
-use rread_protocol::{BLOCK, Catalog, Meta, Progress, Upload, digest, encode};
+use rread_protocol::{BLOCK, Catalog, Meta, Progress, ShelfEdit, Upload, digest, encode};
 use rusqlite::{Connection, params};
 use std::{env, fs, io::Write};
 use uuid::Uuid;
 
 #[test]
 #[ignore = "requires an empty disposable rRead server"]
-fn two_devices() -> anyhow::Result<()> {
+fn sync_across_devices() -> anyhow::Result<()> {
     let cfg = SyncConfig {
         server: env::var("RREAD_TEST_SERVER")?,
         token: env::var("RREAD_TEST_TOKEN")?,
@@ -175,6 +175,10 @@ fn two_devices() -> anyhow::Result<()> {
     b.sync(&cfg)?;
     assert_eq!(b.book(id)?.title, "清晨的海边");
     assert_eq!(b.marks(id)?[0].position, latest);
+    // Read offline, mark the new position, then remove the book before
+    // connecting. A different device must restore the latest local changes.
+    b.save(id, pos(2))?;
+    b.toggle_mark(id, pos(2), "离线书签")?;
     b.set_trashed(id, true)?;
     assert_eq!(b.sync(&cfg)?.sent_bytes, 0);
     a.sync(&cfg)?;
@@ -198,10 +202,18 @@ fn two_devices() -> anyhow::Result<()> {
     assert_eq!(c.sync(&cfg)?.downloaded, 1);
     assert_eq!(sha_file(&c.original(id)?)?, *id);
     assert_eq!(c.book(id)?.title, "清晨的海边");
-    assert_eq!(c.marks(id)?[0].position, latest);
+    assert_eq!(c.book(id)?.position, pos(2));
+    let marks = c.marks(id)?;
+    assert_eq!(marks.len(), 2);
+    assert!(marks.iter().any(|m| m.position == latest));
+    assert!(
+        marks
+            .iter()
+            .any(|m| m.label == "离线书签" && m.position == pos(2))
+    );
     assert_eq!(b.sync(&cfg)?.received_bytes, 0);
     assert!(!b.book(id)?.trashed);
-    assert_eq!(b.book(id)?.position, pos(1));
+    assert_eq!(b.book(id)?.position, pos(2));
     // A stale retry may never resurrect a deletion or overwrite a later name.
     a.sync(&cfg)?;
     b.rename_book(id, "先同步的标题")?;
@@ -217,6 +229,55 @@ fn two_devices() -> anyhow::Result<()> {
     assert_eq!(c.sync(&cfg)?.shelf_conflicts, 1);
     assert!(!c.book(id)?.trashed);
     assert_eq!(c.sync(&cfg)?.shelf_conflicts, 0);
+    // An older client may have advanced its cursor past a deletion without
+    // understanding the shelf metadata. An upgraded client must replay it.
+    a.sync(&cfg)?;
+    b.set_trashed(&comic.id, true)?;
+    b.sync(&cfg)?;
+    let old = Connection::open(root.path().join("a/library.sqlite3"))?;
+    old.execute("DELETE FROM settings WHERE key='shelf_cursor'", [])?;
+    old.execute(
+        "INSERT OR REPLACE INTO settings VALUES('cursor','999999')",
+        [],
+    )?;
+    drop(old);
+    assert_eq!(a.sync(&cfg)?.received_bytes, 0);
+    assert!(a.book(&comic.id)?.trashed);
+    a.set_trashed(&comic.id, false)?;
+    a.sync(&cfg)?;
+    b.sync(&cfg)?;
+    assert!(!b.book(&comic.id)?.trashed);
+    // Server committed a deletion but its response never reached the app.
+    // Undo while offline, then ensure the very next sync honours the undo.
+    let local = Connection::open(root.path().join("b/library.sqlite3"))?;
+    let base = local.query_row("SELECT trash_version FROM shelf WHERE book=?", [id], |r| {
+        r.get(0)
+    })?;
+    let removal = ShelfEdit::Trash {
+        base,
+        trashed: true,
+    };
+    b.set_trashed(id, true)?;
+    local.execute(
+        "INSERT INTO shelf_outbox VALUES(?,'trash',?)",
+        params![id, serde_json::to_string(&removal)?],
+    )?;
+    drop(local);
+    drop(
+        ureq::put(format!("{url}/{id}/shelf"))
+            .header("authorization", &token)
+            .send_json(&removal)?,
+    );
+    drop(b);
+    a.sync(&cfg)?;
+    assert!(a.book(id)?.trashed);
+    let mut b = Library::open(root.path().join("b"))?;
+    b.set_trashed(id, false)?;
+    let undo = b.sync(&cfg)?;
+    assert_eq!((undo.shelf_conflicts, undo.sent_bytes), (0, 0));
+    a.sync(&cfg)?;
+    assert!(!a.book(id)?.trashed);
+    assert_eq!(a.book(id)?.mark_count, 2);
     let new_file = root.path().join("从未上传.txt");
     fs::write(&new_file, "丢弃的文件应留在本机")?;
     let unpublished = c.import(&new_file)?;

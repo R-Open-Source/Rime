@@ -35,3 +35,10 @@ CREATE TABLE IF NOT EXISTS shelf(
   trash_dirty INTEGER NOT NULL DEFAULT 0, remote_meta TEXT,
   changed REAL NOT NULL DEFAULT(unixepoch('subsec'))
 );
+
+-- Keep an unacknowledged edit separate from the current desired value. An
+-- offline undo can then follow a deletion whose response was lost.
+CREATE TABLE IF NOT EXISTS shelf_outbox(
+  book TEXT NOT NULL REFERENCES shelf(book), field TEXT NOT NULL,
+  payload TEXT NOT NULL, PRIMARY KEY(book,field)
+) WITHOUT ROWID;

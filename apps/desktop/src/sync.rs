@@ -153,6 +153,22 @@ impl Reader {
                         // A concurrent local edit schedules a follow-up sync. Do
                         // not replace the newer UI with its older snapshot.
                         if !s.busy && !s.sync.queued {
+                            if s.undo
+                                .as_ref()
+                                .is_some_and(|id| !books.iter().any(|b| b.id == *id && b.trashed))
+                            {
+                                s.undo = None;
+                                s.notice.clear();
+                            }
+                            if s.filter == 4
+                                && !books.iter().any(|b| b.trashed)
+                                && s.books.iter().any(|b| b.trashed && b.cloud_only)
+                            {
+                                s.filter = 0;
+                                s.search = Default::default();
+                                s.shelf_page = 0;
+                                s.notice = "已恢复到书架".into();
+                            }
                             s.books = books;
                         }
                         s.sync.status = match report {

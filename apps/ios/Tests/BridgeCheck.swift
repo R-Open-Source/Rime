@@ -13,6 +13,7 @@ struct BridgeCheck {
             let books = try client.books()
             let ferry = books.first { $0.title == "末班渡船" }!
             let book = try client.open(ferry, at: nil, layout: .init(columns: 35, rows: 17), previous: nil)
+            precondition(!ferry.trashed && ferry.markCount == 1)
             precondition(book.page.position.part == 1)
             precondition(book.page.body.contains("船到河心"))
             let comic = books.first { $0.title == "test" && $0.comic }!

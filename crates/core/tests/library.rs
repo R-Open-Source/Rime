@@ -326,6 +326,8 @@ fn epub_outline_collapses_front_matter_and_keeps_original_section_keys() -> anyh
     assert_eq!(nav.front, 2);
     assert_eq!(nav.items.len(), 4);
     assert_eq!(nav.name(0), "书名页");
+    db.rename_book(&book.id, "新书名")?;
+    assert_eq!(db.outline(&db.book(&book.id)?)?.front, 2);
     assert_eq!(nav.name(1), "书内目录");
     assert_eq!(nav.open_at(&book, None), Location { part: 2, offset: 0 });
     assert_eq!(
@@ -386,5 +388,35 @@ fn shelf_edits_survive_restart_without_changing_input_or_book_identity() -> anyh
     assert!(!reimported.trashed);
     assert_eq!(reimported.title, restored.title);
     assert_eq!(lib.inventory()?.len(), 1);
+    Ok(())
+}
+
+#[test]
+fn existing_library_upgrades_without_reimporting_books() -> anyhow::Result<()> {
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("海边.txt");
+    fs::write(&path, "第一章 出发\n清晨。\n第二章 到达\n海浪。")?;
+    let mut db = Library::open(dir.path())?;
+    let b = db.import(&path)?;
+    let at = Location { part: 1, offset: 0 };
+    db.record_position(&b.id, at, 0.62, true)?;
+    db.toggle_mark(&b.id, at, "海")?;
+    drop(db);
+
+    // Recreate the schema present before shelf edits shipped.
+    let old = rusqlite::Connection::open(dir.path().join("library.sqlite3"))?;
+    old.execute("DROP TABLE shelf", [])?;
+    drop(old);
+    let db = Library::open(dir.path())?;
+    assert_eq!(db.books()?[0].title, "海边");
+    db.rename_book(&b.id, "海边笔记")?;
+    db.set_trashed(&b.id, true)?;
+    db.set_trashed(&b.id, false)?;
+    let restored = db.book(&b.id)?;
+    assert_eq!(restored.title, "海边笔记");
+    assert_eq!(restored.position, at);
+    assert_eq!(restored.progress, 0.62);
+    assert_eq!(restored.mark_count, 1);
+    assert_eq!(sha_file(&db.original(&b.id)?)?, b.id);
     Ok(())
 }
