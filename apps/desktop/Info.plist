@@ -5,8 +5,8 @@
 <key>CFBundleDisplayName</key><string>rRead</string>
 <key>CFBundleExecutable</key><string>rRead</string>
 <key>CFBundleIdentifier</key><string>io.github.ayasukaran.rread</string>
-<key>CFBundleVersion</key><string>2</string>
-<key>CFBundleShortVersionString</key><string>0.1.1</string>
+<key>CFBundleVersion</key><string>3</string>
+<key>CFBundleShortVersionString</key><string>0.1.2</string>
 <key>CFBundleIconFile</key><string>rRead</string>
 <key>CFBundlePackageType</key><string>APPL</string>
 <key>NSHighResolutionCapable</key><true/>

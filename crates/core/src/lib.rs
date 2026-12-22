@@ -231,6 +231,25 @@ impl Library {
         Ok(q.query_map([id], |r| Ok((r.get(0)?, r.get(1)?)))?
             .collect::<rusqlite::Result<_>>()?)
     }
+    /// A bounded, read-only window for continuously scrolling text. Prefetching
+    /// never updates the visible position or outbox.
+    pub fn text_window(&self, id: &str, range: std::ops::Range<u32>) -> Result<Vec<(u32, String)>> {
+        ensure!(
+            range.start < range.end && range.len() <= 12,
+            "无效的预读范围"
+        );
+        let mut q = self.db.prepare(
+            "SELECT n,body FROM sections WHERE book=? AND n>=? AND n<? AND body IS NOT NULL ORDER BY n",
+        )?;
+        let rows = q
+            .query_map(params![id, range.start, range.end], |r| {
+                Ok((r.get(0)?, r.get(1)?))
+            })?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        ensure!(rows.len() == range.len(), "找不到正文");
+        Ok(rows)
+    }
+
     pub fn save(&self, id: &str, at: Location) -> Result<()> {
         self.validate(id, at)?;
         // One row is the current position and the durable, coalescing outbox.
@@ -240,6 +259,17 @@ impl Library {
     /// Record only displayed pages, never a thumbnail or an off-screen preview.
     /// A resize keeps the original anchor even if it now falls mid-page.
     pub fn displayed(&self, id: &str, at: Location, page: &Page, moved: bool) -> Result<()> {
+        self.record_position(id, at, page.fraction, moved)
+    }
+    /// Commit a visible text anchor and its local progress indicator together.
+    pub fn record_position(
+        &self,
+        id: &str,
+        at: Location,
+        fraction: f32,
+        moved: bool,
+    ) -> Result<()> {
+        ensure!((0.0..=1.0).contains(&fraction), "无效的阅读进度");
         let tx = self.db.unchecked_transaction()?;
         if moved {
             self.save(id, at)?;
@@ -252,7 +282,7 @@ impl Library {
         )?;
         tx.execute(
             "INSERT OR REPLACE INTO views(book,part,off,fraction) VALUES(?,?,?,?)",
-            params![id, at.part, at.offset, page.fraction],
+            params![id, at.part, at.offset, fraction],
         )?;
         tx.commit()?;
         Ok(())

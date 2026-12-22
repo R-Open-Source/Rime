@@ -158,15 +158,7 @@ impl Render for Reader {
             let _ = w.drop_image(image);
         }
         let p = if self.appearance.night { NIGHT } else { DAY };
-        let layout = self.layout(w);
-        if let Some(r) = self.reading.as_ref()
-            && !self.busy
-            && self.notice.is_empty()
-            && !r.book.comic()
-            && (layout.columns != r.layout.columns || layout.rows != r.layout.rows)
-        {
-            self.load(r.book.id.clone(), None, w, cx);
-        }
+        self.prepare_flow(w, cx);
         let content = if let Some(r) = self.reading.as_ref() {
             self.reader_ui(r, p, cx)
         } else {
@@ -215,6 +207,10 @@ impl Render for Reader {
                     "escape" => Action::Home,
                     "left" if rtl => Action::Next,
                     "right" if rtl => Action::Prev,
+                    "up" if s.flow.is_some() => Action::Line(-1),
+                    "down" if s.flow.is_some() => Action::Line(1),
+                    "up" if s.reading.is_some() => Action::Prev,
+                    "down" if s.reading.is_some() => Action::Next,
                     "left" | "pageup" => Action::Prev,
                     "right" | "pagedown" | "space" => Action::Next,
                     "b" if s.reading.is_some() => Action::Mark,

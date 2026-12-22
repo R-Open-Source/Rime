@@ -24,6 +24,7 @@ pub(super) fn glyph(key: &str, sz: f32, color: u32) -> Svg {
         "close" => "M6 6l12 12M6 18 18 6",
         "left" => "M15 5l-7 7 7 7",
         "right" => "M9 5l7 7-7 7",
+        "down" => "M5 9l7 7 7-7",
         "back" => "M4 12h16M4 12l7-7M4 12l7 7",
         "sort" => "M3 5h11M3 11h8M3 17h5M17 6v14l-3-3M17 20l3-3",
         "clock" => "M3 12a9 9 0 1 1 18 0 9 9 0 1 1-18 0ZM12 7v5l3 2",

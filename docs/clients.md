@@ -10,7 +10,7 @@ cargo build --locked --release -p rread
 
 macOS 可以改用 `./scripts/macos.sh`，它会生成临时签名的应用。Linux 和 Windows 可执行文件分别为 `target/release/rread` 和 `target/release/rread.exe`。命令行可接受多个文件路径，也可以直接在应用中导入。
 
-在支持 GPUI 离屏渲染的 Mac 上，下面的命令会使用临时样书库生成书架和目录各两张预览，同时检查分栏边缘颜色、书签与续读位置。不会连接个人同步服务。测试依赖通过可选特性引入，常规构建不需要它们。
+在支持 GPUI 离屏渲染的 Mac 上，下面的命令会使用临时样书库生成空书架、书架、阅读页和滚动过程的预览，同时检查分栏渐变、鼠标滚轮、触控板、独立目录、跨章往返及书签续读。不会连接个人同步服务。测试依赖通过可选特性引入，常规构建不需要它们。
 
 ~~~sh
 cargo run --locked -p rread --features visual-tests -- --check-appearance target/previews

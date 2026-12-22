@@ -120,5 +120,185 @@ pub(super) fn run(dest: Option<PathBuf>) -> Result<()> {
         check_gradient(&image, edge)?;
         println!("{name}: {}x{} gradient OK", image.width(), image.height());
     }
+    check_scrolling(&mut cx, window, &mut db, tmp.path(), dest.as_deref())
+}
+
+/// Exercise native hit testing as well as application actions. An optional
+/// external file is used only in this throwaway library, never copied to docs.
+fn check_scrolling(
+    cx: &mut HeadlessAppContext,
+    window: WindowHandle<Reader>,
+    db: &mut Library,
+    tmp: &Path,
+    dest: Option<&Path>,
+) -> Result<()> {
+    let input = std::env::var_os("RREAD_CHECK_DOCUMENT").map(PathBuf::from);
+    let external = input.is_some();
+    let file = input.unwrap_or_else(|| tmp.join("滚动回归.txt"));
+    if !external {
+        let mut text = String::new();
+        for chapter in 1..=64 {
+            text.push_str(&format!("第{chapter}章 旅行\n"));
+            for line in 1..=37 {
+                text.push_str(&format!("第{line}行🌙。路灯照亮归途，风吹过很远的桥。海上还有一盏微小的灯，抬头是星星。\n"));
+            }
+        }
+        std::fs::write(&file, text)?;
+    }
+    let book = db.import(&file)?;
+    ensure!(
+        !book.comic() && book.parts > 9,
+        "A long text document is needed for this smoke test"
+    );
+    let paint = |cx: &mut HeadlessAppContext| -> Result<()> {
+        for _ in 0..3 {
+            cx.run_until_parked();
+            cx.update_window(window.into(), |_, w, cx| {
+                let _ = w.draw(cx);
+            })?;
+        }
+        Ok(())
+    };
+    let command = |cx: &mut HeadlessAppContext, action| -> Result<()> {
+        window.update(cx, |r, w, cx| r.perform(action, w, cx))?;
+        paint(cx)
+    };
+    let position = |cx: &HeadlessAppContext| -> Result<Location> {
+        window.read_with(cx, |r, _| {
+            assert!(r.notice.is_empty(), "{}", r.notice);
+            r.reading.as_ref().unwrap().page.position
+        })
+    };
+    let scroll = |cx: &mut HeadlessAppContext, x: f32, delta: ScrollDelta| -> Result<()> {
+        cx.update_window(window.into(), |_, w, cx| {
+            let position = point(px(x), px(380.));
+            w.simulate_mouse_move(position, cx);
+            w.dispatch_event(
+                ScrollEvent {
+                    position,
+                    delta,
+                    touch_phase: TouchPhase::Moved,
+                    ..Default::default()
+                }
+                .to_platform_input(),
+                cx,
+            );
+        })?;
+        paint(cx)
+    };
+    command(cx, Action::Open(book.id.clone()))?;
+    command(cx, Action::Panel)?;
+    let start = position(cx)?;
+    let count = window.read_with(cx, |r, _| {
+        let toc = &r.reading.as_ref().unwrap().toc;
+        (toc.start(), toc.front, toc.items.len() - toc.front)
+    })?;
+    ensure!(
+        count.0 == start.part && start.offset == 0,
+        "Unexpected book start {start:?} {count:?}"
+    );
+    println!(
+        "Reading starts at part {}, {} front entries, {} chapters",
+        start.part, count.1, count.2
+    );
+    if let Some(dir) = dest {
+        cx.capture_screenshot(window.into())?
+            .save(dir.join("scroll-start.png"))?;
+    }
+    scroll(cx, 600., ScrollDelta::Pixels(point(px(0.), px(-174.))))?;
+    let down = position(cx)?;
+    ensure!(
+        down.part == start.part && down.offset > 0,
+        "Touchpad did not move the text: {start:?} -> {down:?}"
+    );
+    scroll(cx, 600., ScrollDelta::Lines(point(0., -4.)))?;
+    let wheel = position(cx)?;
+    ensure!(
+        wheel.offset > down.offset,
+        "Mouse wheel did not move: {down:?} -> {wheel:?}"
+    );
+    scroll(cx, 600., ScrollDelta::Pixels(point(px(0.), px(130.))))?;
+    let up = position(cx)?;
+    ensure!(up.offset < wheel.offset, "Upward gesture was ignored");
+    scroll(cx, 100., ScrollDelta::Pixels(point(px(0.), px(-520.))))?;
+    ensure!(position(cx)? == up, "Outline scroll affected the book");
+    window.read_with(cx, |r, _| {
+        assert!(r.toc_scroll.0.borrow().base_handle.offset().y < px(0.))
+    })?;
+    command(cx, Action::Size(2))?;
+    ensure!(
+        position(cx)? == up,
+        "Font change shifted the reading anchor"
+    );
+    command(cx, Action::Panel)?;
+    ensure!(
+        position(cx)? == up,
+        "Closing the outline shifted the reading anchor"
+    );
+    command(cx, Action::Next)?;
+    ensure!(
+        position(cx)?.offset > up.offset,
+        "Keyboard paging stopped working"
+    );
+    command(cx, Action::Jump(start))?;
+    let mut last = position(cx)?;
+    for _ in 0..170 {
+        scroll(cx, 615., ScrollDelta::Pixels(point(px(0.), px(-680.))))?;
+        let at = position(cx)?;
+        ensure!(
+            (at.part, at.offset) > (last.part, last.offset),
+            "Continuous scrolling stalled or reversed: {last:?} -> {at:?}"
+        );
+        last = at;
+        if last.part >= start.part + 6 {
+            break;
+        }
+    }
+    ensure!(
+        last.part >= start.part + 6,
+        "Could not cross the initial prefetch boundary"
+    );
+    command(cx, Action::Mark)?;
+    ensure!(
+        db.marks(&book.id)?[0].position == last,
+        "Bookmark not at visible line"
+    );
+    if let Some(dir) = dest {
+        cx.capture_screenshot(window.into())?
+            .save(dir.join("scroll-middle.png"))?;
+    }
+    scroll(cx, 610., ScrollDelta::Pixels(point(px(0.), px(-104.))))?;
+    let resume = position(cx)?;
+    command(cx, Action::Home)?;
+    ensure!(
+        db.book(&book.id)?.position == resume,
+        "Leaving immediately lost the latest scroll"
+    );
+    command(cx, Action::Open(book.id.clone()))?;
+    ensure!(
+        position(cx)? == resume,
+        "Reopening failed to restore the displayed text"
+    );
+    command(cx, Action::Jump(last))?;
+    ensure!(position(cx)? == last, "Bookmark navigation failed");
+    for _ in 0..170 {
+        scroll(cx, 625., ScrollDelta::Pixels(point(px(0.), px(610.))))?;
+        let at = position(cx)?;
+        ensure!(
+            (at.part, at.offset) < (last.part, last.offset),
+            "Reverse scroll stalled: {last:?} -> {at:?}"
+        );
+        last = at;
+        if last.part <= start.part + 1 {
+            break;
+        }
+    }
+    ensure!(
+        last.part <= start.part + 1,
+        "Could not scroll back through the reloaded range"
+    );
+    println!(
+        "Native wheel and touchpad, independent outline, reflow, keyboard, forward/back chapter changes, mark and reopen OK"
+    );
     Ok(())
 }

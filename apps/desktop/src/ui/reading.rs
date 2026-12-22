@@ -93,8 +93,8 @@ impl Reader {
                 format!("其他设备停在第 {} 页", other.part + 1)
             } else {
                 format!(
-                    "其他设备停在第 {} 节，第 {} 个字符附近",
-                    other.part + 1,
+                    "其他设备停在{}，第 {} 个字符附近",
+                    r.toc.label(other.part),
                     other.offset + 1
                 )
             };
@@ -108,58 +108,7 @@ impl Reader {
         }
         let mut middle = row().flex_1().min_h_0().items_stretch();
         if self.panel {
-            let mut side = div()
-                .id("toc")
-                .w(px(240.))
-                .flex_none()
-                .h_full()
-                .overflow_y_scroll()
-                .px(px(16.))
-                .py_5()
-                .child(title("书签", 12., p.faint).ml_2().mb_2());
-            if r.marks.is_empty() {
-                side = side.child(label("暂无书签", 13., p.muted).pl_2());
-            }
-            for (i, m) in r.marks.iter().enumerate() {
-                let at = m.position;
-                side = side.child(
-                    afford(("mark", i), Action::Jump(at), cx)
-                        .w_full()
-                        .p_2()
-                        .gap_2()
-                        .rounded_md()
-                        .hover(move |d| d.bg(rgb(p.hover)))
-                        .child(glyph("marked", 15., p.accent))
-                        .child(label(m.label.replace('\n', " "), 13., p.ink).truncate()),
-                );
-            }
-            side = side.child(title("目录", 12., p.faint).mt_6().ml_2().mb_2());
-            for &(part, ref text) in &r.toc {
-                let active = part == r.page.position.part;
-                let name = if comic {
-                    format!("第 {} 页", part + 1)
-                } else if text == "正文" {
-                    format!("正文 · {}", part + 1)
-                } else {
-                    text.clone()
-                };
-                side = side.child(
-                    afford(
-                        ("part", part as usize),
-                        Action::Jump(Location { part, offset: 0 }),
-                        cx,
-                    )
-                    .w_full()
-                    .gap_2()
-                    .px_2()
-                    .py(px(10.))
-                    .rounded(px(8.))
-                    .when(active, |d| d.bg(rgb(p.active)))
-                    .when(!active, |d| d.hover(move |d| d.bg(rgb(p.hover))))
-                    .child(label(name, 14., if active { p.accent } else { p.ink }).truncate()),
-                );
-            }
-            middle = middle.child(side)
+            middle = middle.child(self.outline(r, p, cx));
         }
         let mut pages = col().min_w_0().flex_1().items_center();
         let mut canvas = col()
@@ -167,7 +116,7 @@ impl Reader {
             .flex_1()
             .min_h_0()
             .items_center()
-            .px(px(42.))
+            .when(comic, |v| v.px(px(42.)))
             .pt(px(16.));
         if let Some(image) = r.image.as_ref() {
             canvas = if self.appearance.fit_width {
@@ -178,6 +127,7 @@ impl Reader {
                         .id(("strip", r.page.position.part as usize))
                         .size_full()
                         .overflow_y_scroll()
+                        .track_scroll(&self.comic_strip)
                         .child(
                             div()
                                 .w_full()
@@ -192,45 +142,39 @@ impl Reader {
                         .object_fit(ObjectFit::Contain),
                 )
             };
-        } else {
-            let name = r.page.label.as_str();
-            let head = r.page.position.offset == 0
-                && r.page.text.lines().next().is_some_and(|s| s.trim() == name);
-            let text = if head {
-                r.page
-                    .text
-                    .split_once('\n')
-                    .map(|(_, body)| body)
-                    .unwrap_or("")
-            } else {
-                &r.page.text
-            };
-            let mut body = div()
-                .id((
-                    "body",
-                    ((r.page.position.part as usize) << 24) + r.page.position.offset as usize,
-                ))
-                .w_full()
-                .max_w(px(762.))
-                .flex_1()
-                .overflow_y_scroll()
-                .when(cfg!(target_os = "macos"), |d| d.font_family("Songti SC"));
-            let heading = if head {
-                title(name.to_string(), self.appearance.font as f32 + 5., p.ink)
-                    .mb(px(16.))
-                    .mt_2()
-            } else {
-                label(name.to_string(), 13., p.muted).mb_4()
-            };
-            body = body.child(heading).child(
-                div()
-                    .text_size(px(self.appearance.font as f32))
-                    .line_height(px(self.appearance.font as f32 * self.appearance.spacing))
-                    .child(text.to_owned()),
+        } else if let Some(flow) = &self.flow {
+            let lines = flow.rows.clone();
+            let size = self.appearance.font as f32;
+            let (width, height) = (flow.width, flow.line_height);
+            let family = flow.font.clone();
+            canvas = canvas.child(
+                uniform_list("reading-lines", lines.len(), move |visible, _, _| {
+                    visible
+                        .map(|i| {
+                            let line = &lines[i];
+                            row().w_full().h(height).justify_center().child(
+                                div()
+                                    .w(width)
+                                    .font(family.clone())
+                                    .text_color(rgb(p.ink))
+                                    .whitespace_nowrap()
+                                    .text_size(px(size + if line.heading { 5. } else { 0. }))
+                                    .when(line.heading, |d| d.font_weight(FontWeight::SEMIBOLD))
+                                    .line_height(height)
+                                    .child(line.text.clone()),
+                            )
+                        })
+                        .collect()
+                })
+                .size_full()
+                .track_scroll(&flow.handle),
             );
-            canvas = canvas.child(body);
         }
-        pages = pages.child(canvas);
+        pages = pages.child(canvas.when(comic, |d| {
+            d.on_scroll(cx.listener(|s, e, w, cx| {
+                s.wheel_comic(e, w, cx);
+            }))
+        }));
         let reversed = comic && self.appearance.rtl;
         let left = if reversed { r.page.next } else { r.page.prev };
         let right = if reversed { r.page.prev } else { r.page.next };
@@ -244,11 +188,18 @@ impl Reader {
         let info = if comic {
             format!("{} / {} 页", r.page.position.part + 1, r.book.parts)
         } else {
-            format!("第 {} 节", r.page.position.part + 1)
+            r.toc.caption(r.page.position.part)
         };
         let go = |key: &'static str, at: Option<Location>, cx: &mut Context<Self>| {
-            if let Some(at) = at {
-                tool(key, Action::Jump(at), false, p, cx).into_any_element()
+            let action = if let Some(flow) = &self.flow {
+                let forward = key == "right";
+                flow.can_move(forward)
+                    .then_some(if forward { Action::Next } else { Action::Prev })
+            } else {
+                at.map(Action::Jump)
+            };
+            if let Some(action) = action {
+                tool(key, action, false, p, cx).into_any_element()
             } else {
                 row()
                     .size(px(32.))
@@ -260,7 +211,12 @@ impl Reader {
         };
         pager = pager
             .child(go("left", left, cx))
-            .child(label(info, 12., p.muted).flex_none())
+            .child(
+                label(info, 12., p.muted)
+                    .max_w(relative(0.36))
+                    .truncate()
+                    .flex_none(),
+            )
             .child(
                 div()
                     .flex_1()
@@ -279,5 +235,160 @@ impl Reader {
             .child(go("right", right, cx));
         pages = pages.child(row().justify_center().w_full().px_8().child(pager));
         view.child(middle.child(pages))
+    }
+}
+impl Reader {
+    fn chapter_start(&self, r: &Reading) -> usize {
+        // Bookmark header, at least one bookmark/empty row and the contents header.
+        2 + r.marks.len().max(1) + usize::from(r.toc.front > 0)
+    }
+
+    pub(in crate::ui) fn outline(&self, r: &Reading, p: Palette, cx: &mut Context<Self>) -> Div {
+        let start = self.chapter_start(r);
+        let hidden = if self.front_open { 0 } else { r.toc.front };
+        let count = start + r.toc.items.len() - hidden;
+        let rows = uniform_list(
+            "contents-list",
+            count,
+            cx.processor(move |reader, items: std::ops::Range<usize>, _, cx| {
+                let Some(r) = reader.reading.as_ref() else {
+                    return vec![];
+                };
+                let mut rows = Vec::with_capacity(items.len());
+                for ix in items {
+                    let mut cell = row().h(px(40.)).w_full().px_4();
+                    if ix == 0 {
+                        cell = cell.child(title("书签", 12., p.faint).ml_2());
+                    } else if ix == 1 && r.marks.is_empty() {
+                        cell = cell.child(label("暂无书签", 13., p.muted).ml_2());
+                    } else if ix <= r.marks.len() {
+                        let m = &r.marks[ix - 1];
+                        cell = cell.child(
+                            afford(("mark", ix), Action::Jump(m.position), cx)
+                                .w_full()
+                                .h(px(36.))
+                                .rounded_md()
+                                .px_2()
+                                .gap_2()
+                                .hover(move |d| d.bg(rgb(p.hover)))
+                                .child(glyph("marked", 15., p.accent))
+                                .child(label(m.label.replace('\n', " "), 13., p.ink).truncate()),
+                        );
+                    } else if ix == start - 1 - usize::from(r.toc.front > 0) {
+                        cell = cell
+                            .child(title("目录", 12., p.faint).ml_2())
+                            .child(div().flex_1());
+                        if !r.book.comic() {
+                            cell = cell.child(
+                                label(
+                                    format!("{} 章", r.toc.items.len() - r.toc.front),
+                                    11.,
+                                    p.faint,
+                                )
+                                .mr_2(),
+                            );
+                        }
+                    } else if ix < start {
+                        cell = cell.child(
+                            afford("front", Action::Front, cx)
+                                .w_full()
+                                .h(px(36.))
+                                .rounded_md()
+                                .px_2()
+                                .gap_2()
+                                .hover(move |d| d.bg(rgb(p.hover)))
+                                .child(glyph(
+                                    if reader.front_open { "down" } else { "right" },
+                                    14.,
+                                    p.muted,
+                                ))
+                                .child(label("卷首", 13., p.muted)),
+                        );
+                    } else {
+                        let index = ix - start + hidden;
+                        let (part, _) = &r.toc.items[index];
+                        let active = index == r.toc.index(r.page.position.part);
+                        let name = if r.book.comic() {
+                            format!("第 {} 页", part + 1)
+                        } else {
+                            r.toc.name(index).to_owned()
+                        };
+                        cell = cell.child(
+                            afford(
+                                ("part", *part as usize),
+                                Action::Jump(Location {
+                                    part: *part,
+                                    offset: 0,
+                                }),
+                                cx,
+                            )
+                            .w_full()
+                            .h(px(37.))
+                            .rounded(px(8.))
+                            .px_2()
+                            .when(index < r.toc.front, |d| d.pl(px(30.)))
+                            .when(active, |d| d.bg(rgb(p.active)))
+                            .when(!active, |d| d.hover(move |d| d.bg(rgb(p.hover))))
+                            .child(
+                                label(name, 14., if active { p.accent } else { p.ink }).truncate(),
+                            ),
+                        );
+                    }
+                    rows.push(cell);
+                }
+                rows
+            }),
+        )
+        .size_full()
+        .track_scroll(&self.toc_scroll);
+        div()
+            .w(px(240.))
+            .flex_none()
+            .h_full()
+            .min_h_0()
+            .py_2()
+            .child(rows)
+    }
+
+    pub(crate) fn reveal_chapter(&self, r: &Reading) {
+        let hidden = if self.front_open { 0 } else { r.toc.front };
+        let i = r.toc.index(r.page.position.part);
+        self.toc_scroll.scroll_to_item(
+            self.chapter_start(r) + i.saturating_sub(hidden),
+            ScrollStrategy::Nearest,
+        );
+    }
+
+    fn wheel_comic(&mut self, e: &ScrollEvent, w: &mut Window, cx: &mut Context<Self>) {
+        if self.busy || e.modifiers.control || e.modifiers.platform {
+            return;
+        }
+        let dy = f32::from(e.delta.pixel_delta(px(36.)).y);
+        if dy == 0. {
+            return;
+        }
+        if self.appearance.fit_width {
+            let y = -self.comic_strip.offset().y;
+            let remaining = self.comic_strip.max_offset().y - y;
+            if (dy < 0. && remaining > px(1.)) || (dy > 0. && y > px(1.)) {
+                self.comic_wheel = 0.;
+                return;
+            }
+        }
+        if self
+            .last_wheel_turn
+            .is_some_and(|t| t.elapsed().as_millis() < 300)
+        {
+            return;
+        }
+        if self.comic_wheel.signum() != dy.signum() {
+            self.comic_wheel = 0.;
+        }
+        self.comic_wheel += dy;
+        if self.comic_wheel.abs() >= 64. || matches!(e.delta, ScrollDelta::Lines(_)) {
+            self.last_wheel_turn = Some(std::time::Instant::now());
+            self.comic_wheel = 0.;
+            self.perform(if dy < 0. { Action::Next } else { Action::Prev }, w, cx);
+        }
     }
 }

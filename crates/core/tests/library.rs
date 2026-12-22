@@ -240,3 +240,51 @@ fn first_open_and_reflow_keep_the_real_anchor() -> anyhow::Result<()> {
     assert!(saved.progress < 1.);
     Ok(())
 }
+#[test]
+fn continuous_reader_only_persists_visible_utf16_offsets() -> anyhow::Result<()> {
+    let tmp = tempfile::tempdir()?;
+    let src = tmp.path().join("试卷.txt");
+    let root = tmp.path().join("db");
+    let mut db = Library::open(&root)?;
+    let prefix = "第1章 晨光\n🌱露水。\n";
+    let body = (1..=16)
+        .map(|i| format!("第{i}章 晨光\n🌱露水。\n新的一天。\n"))
+        .collect::<String>();
+    fs::write(&src, body)?;
+    let book = db.import(src)?;
+    let snapshot = db.text_window(&book.id, 0..9)?;
+    assert_eq!(snapshot.len(), 9);
+    assert!(snapshot[0].1.starts_with(prefix));
+    assert!(db.text_window(&book.id, 0..13).is_err());
+    assert!(db.text_window(&book.id, 15..18).is_err());
+    assert!(!db.book(&book.id)?.dirty);
+    let here = Location {
+        part: 0,
+        offset: prefix.encode_utf16().count() as u32,
+    };
+    db.record_position(&book.id, here, 0.03, true)?;
+    let late = Location {
+        part: 13,
+        offset: 0,
+    };
+    assert!(db.record_position(&book.id, late, f32::NAN, true).is_err());
+    assert!(
+        db.record_position(
+            &book.id,
+            Location {
+                part: 12,
+                offset: 500
+            },
+            0.91,
+            true
+        )
+        .is_err()
+    );
+    let _ = db.text_window(&book.id, 10..16)?;
+    drop(db);
+    let reopened = Library::open(&root)?.book(&book.id)?;
+    assert_eq!(reopened.position, here);
+    assert_eq!(reopened.progress, 0.03);
+    assert!(reopened.dirty);
+    Ok(())
+}

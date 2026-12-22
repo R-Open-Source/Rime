@@ -4,7 +4,7 @@
 
 ![rRead 桌面书架，左侧为资料库与最近阅读，主区显示《末班渡船》续读点和三份测试文稿](docs/previews/shelf.png)
 
-[夜间阅读预览](docs/previews/contents-dark.png) · [客户端构建](docs/clients.md) · [自托管同步](#自托管同步) · [开发计划](ROADMAP.md)
+[夜间阅读预览](docs/previews/contents-dark.png) · [客户端构建](docs/clients.md) · [自托管同步](#自托管同步) · [客户端更新](docs/updates.md) · [开发计划](ROADMAP.md)
 
 ## 开发预览版
 
@@ -13,7 +13,7 @@
 | macOS | Apple Silicon 上运行 GPUI 书架、小说、漫画、目录、书签和同步，已检查浅色与夜间模式 |
 | Linux | Ubuntu 上完成编译、链接与测试，使用 Xvfb 启动客户端并导入样书 |
 | Windows | 完成编译、链接与测试，尚未操作实体桌面窗口 |
-| iOS | SwiftUI 应用通过无签名设备构建，iPhone 模拟器通过文件导入、加书签、退出和重开测试 |
+| iOS | SwiftUI 应用通过无签名设备构建，iPhone 与 iPad 模拟器通过文件导入、加书签、重启及覆盖升级测试 |
 | Android | ARM64 模拟器通过文件导入、跳章、书签、界面重建及自托管同步测试 |
 | PICO Space Pro | 已在 PICO 模拟器启动默认空间大屏。沉浸入口和退出逻辑已实现，真机视觉、输入与性能待验证 |
 
@@ -33,13 +33,16 @@ cargo run --locked -p rread
 | --- | --- |
 | 聚焦书架搜索 | ⌘ F 或 Ctrl F |
 | 选择文件 | ⌘ O 或 Ctrl O |
-| 上一页、下一页 | ← 和 →，或 Page Up 和 Page Down |
+| 连续阅读小说 | 鼠标滚轮或触控板上下滑动，↑ ↓ 逐行滚动 |
+| 上一屏、下一屏 | ← → 或 Page Up、Page Down，空格向下翻屏 |
 | 目录与书签列表 | T |
 | 添加或移除书签 | B |
 | 日间与夜间切换 | N |
 | 收起目录或回到书架 | Esc |
 
 桌面书架支持按书名搜索、按小说或漫画筛选、快速查看带书签的书，以及在封面和列表之间切换。阅读时可以从顶栏切换目录、书签和夜间模式，小说可调字号与行距，漫画可切换适宽显示及左右翻页方向。外观偏好保存在本机，连接令牌不会写入外观文件。
+
+桌面小说支持跨章滚动，指针在目录上时可单独滚动目录。包含书名页和书内目录的常见 EPUB 会把这些页面归到「卷首」。新书首次打开从正文开始，已读图书和书签保留原始位置。漫画整页模式可用滚轮翻页，适宽时先滚动当前页。
 
 在 macOS 上执行 <code>./scripts/macos.sh</code> 生成本机架构的 <code>target/release/rRead.app</code>。这是本地临时签名的开发构建，未经过 Apple 公证。自定义独立书库可设置 <code>RREAD_HOME</code>。
 
@@ -85,7 +88,7 @@ cargo run --locked -p rread-server
 
 下载和上传按 1 MiB 分块，验证原件 SHA-256。TXT 在压缩收益足够时使用 Zstandard，已压缩的图片和 EPUB 默认原样传输。完整副本需要相应的磁盘空间。设备离线时进度保存在本地，重新联网后可在书架执行“同步书库”。两端进度冲突时打开书籍选择要保留的续读点。
 
-[同步协议和恢复说明](docs/sync.md) · [架构设计及试验记录](DESIGN.md) · [开发计划](ROADMAP.md)
+[同步协议和恢复说明](docs/sync.md) · [架构设计及试验记录](DESIGN.md) · [客户端更新](docs/updates.md) · [开发计划](ROADMAP.md)
 
 ## 当前限制
 

@@ -119,7 +119,9 @@ impl Reader {
         self.sync.status = "正在同步…".into();
         let root = self.root.clone();
         let current = self.reading.as_ref().map(|r| r.book.id.clone());
+        let progress = self.progress.clone();
         let task = cx.background_spawn(async move {
+            progress.flush(&root)?;
             let mut library = Library::open(root)?;
             let report = if let Some(id) = current {
                 library.send_reading(&cfg, &id)?;

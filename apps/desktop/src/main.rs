@@ -9,8 +9,11 @@ use std::{
 
 mod appearance;
 mod art;
+mod flow;
 #[cfg(target_os = "macos")]
 mod mac_menu;
+mod outline;
+mod progress;
 mod search;
 mod sync;
 mod ui;
@@ -21,9 +24,8 @@ struct Reading {
     book: Book,
     page: Page,
     marks: Vec<Bookmark>,
-    toc: Vec<(u32, String)>,
+    toc: Arc<outline::Outline>,
     image: Option<Arc<RenderImage>>,
-    layout: Layout,
 }
 #[derive(Clone)]
 enum Action {
@@ -35,6 +37,8 @@ enum Action {
     Jump(Location),
     Mark,
     Panel,
+    Front,
+    Line(i32),
     Night,
     Size(i32),
     Filter(u8),
@@ -65,6 +69,14 @@ struct Reader {
     focus: FocusHandle,
     books: Vec<Book>,
     reading: Option<Reading>,
+    flow: Option<flow::Flow>,
+    toc_scroll: UniformListScrollHandle,
+    front_open: bool,
+    progress: progress::Progress,
+    flush_task: Option<Task<()>>,
+    comic_wheel: f32,
+    comic_strip: ScrollHandle,
+    last_wheel_turn: Option<std::time::Instant>,
     busy: bool,
     panel: bool,
     filter: u8,
@@ -90,12 +102,28 @@ impl Reader {
             focus,
             books: vec![],
             reading: None,
+            flow: None,
+            toc_scroll: UniformListScrollHandle::new(),
+            front_open: false,
+            progress: Default::default(),
+            flush_task: None,
+            comic_wheel: 0.,
+            comic_strip: ScrollHandle::new(),
+            last_wheel_turn: None,
             busy: false,
             panel: false,
             filter: 0,
             notice: String::new(),
             stale: vec![],
         };
+        cx.on_app_quit(|s, cx| {
+            let progress = s.progress.clone();
+            let root = s.root.clone();
+            cx.background_spawn(async move {
+                let _ = progress.flush(&root);
+            })
+        })
+        .detach();
         r.library(paths, cx);
         r
     }
@@ -130,6 +158,8 @@ impl Reader {
         {
             self.stale.push(img);
         }
+        self.flow = None;
+        self.front_open = false;
         self.panel = false;
         self.search.editing = false;
     }
@@ -145,7 +175,12 @@ impl Reader {
         self.busy = true;
         self.notice.clear();
         cx.notify();
-        let task = cx.background_spawn(async move { work() });
+        let progress = self.progress.clone();
+        let root = self.root.clone();
+        let task = cx.background_spawn(async move {
+            progress.flush(&root)?;
+            work()
+        });
         cx.spawn(async move |this, cx| {
             let result = task.await;
             this.update(cx, move |s, cx| {
@@ -185,27 +220,61 @@ impl Reader {
             cx,
             move || {
                 let lib = Library::open(root)?;
-                let anchor = at.unwrap_or(lib.book(&id)?.position);
-                let page = lib.page(&id, anchor, layout)?;
+                let book = lib.book(&id)?;
+                let toc = Arc::new(outline::Outline::new(&book, lib.contents(&id)?));
+                let fresh =
+                    !book.dirty && book.revision == 0 && book.position == Location::default();
+                let anchor = at.unwrap_or_else(|| {
+                    if fresh {
+                        Location {
+                            part: toc.start(),
+                            offset: 0,
+                        }
+                    } else {
+                        book.position
+                    }
+                });
+                let mut page = lib.page(&id, anchor, layout)?;
+                let source = if book.comic() {
+                    None
+                } else {
+                    let text = flow::Source::read(&lib, &book, anchor.part)?;
+                    page.position = anchor;
+                    page.fraction = text.fraction(anchor);
+                    Some(text)
+                };
                 let image = page
                     .image
                     .as_deref()
                     .map(|p| decode(p, width))
                     .transpose()?;
-                lib.displayed(&id, anchor, &page, at.is_some())?;
+                lib.displayed(&id, anchor, &page, at.is_some() || fresh)?;
                 let book = lib.book(&id)?;
                 let marks = lib.marks(&id)?;
-                let toc = lib.contents(&id)?;
-                Ok(Reading {
-                    book,
-                    page,
-                    marks,
-                    toc,
-                    image,
-                    layout,
-                })
+                Ok((
+                    Reading {
+                        book,
+                        page,
+                        marks,
+                        toc,
+                        image,
+                    },
+                    source,
+                ))
             },
-            |s, reading| {
+            |s, (reading, source)| {
+                s.flow = source.map(flow::Flow::new);
+                s.comic_strip = ScrollHandle::new();
+                s.comic_wheel = 0.;
+                let active = reading.toc.index(reading.page.position.part);
+                if active < reading.toc.front {
+                    s.front_open = true;
+                }
+                if s.reading.is_none() {
+                    s.toc_scroll = UniformListScrollHandle::new();
+                }
+                s.reveal_chapter(&reading);
+
                 if let Some(mut old) = s.reading.replace(reading)
                     && let Some(img) = old.image.take()
                 {
@@ -294,7 +363,25 @@ impl Reader {
             Action::Size(delta) => {
                 self.appearance.font = (self.appearance.font + delta).clamp(15, 35)
             }
-            Action::Panel => self.panel = !self.panel,
+            Action::Panel => {
+                self.panel = !self.panel;
+                if self.panel
+                    && let Some(r) = &self.reading
+                {
+                    self.reveal_chapter(r);
+                }
+            }
+            Action::Front => self.front_open = !self.front_open,
+            Action::Line(amount) => self.move_text(amount, false, cx),
+            Action::Next | Action::Prev if self.flow.is_some() => self.move_text(
+                if matches!(action, Action::Next) {
+                    1
+                } else {
+                    -1
+                },
+                true,
+                cx,
+            ),
             a => {
                 let Some(r) = &self.reading else {
                     return;
