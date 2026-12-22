@@ -70,9 +70,7 @@ struct Bookshelf: View {
                             options(active, hero: true).padding(6)
                         }
                     }
-                    Picker("分类", selection: $store.filter) {
-                        ForEach(ShelfFilter.allCases) { Text($0.rawValue).tag($0) }
-                    }.pickerStyle(.segmented)
+                    filters
                     if store.filter == .trash {
                         recycleList(shelf)
                     } else {
@@ -116,6 +114,28 @@ struct Bookshelf: View {
         }
     }
 
+    private var filters: some View {
+        HStack(spacing: wide ? 8 : 2) {
+            ForEach(ShelfFilter.allCases) { filter in
+                let selected = filter == store.filter
+                Button { store.filter = filter } label: {
+                    Text(filter.rawValue)
+                        .font(.subheadline.weight(selected ? .semibold : .regular))
+                        .lineLimit(1).minimumScaleFactor(0.78)
+                        .foregroundStyle(selected ? Color.accentColor : Color.primary)
+                        .frame(minWidth: filter == .trash ? 72 : 44, maxWidth: .infinity, minHeight: 36)
+                        .background(selected ? Color.accentColor.opacity(0.15) : .clear,
+                                    in: RoundedRectangle(cornerRadius: 11))
+                        .padding(.vertical, 4)
+                        .contentShape(Rectangle())
+                }
+                .accessibilityIdentifier(filter == .trash ? "filter-trash" : "filter-\(filter.id)")
+                .accessibilityAddTraits(selected ? .isSelected : [])
+            }
+        }
+        .frame(maxWidth: wide ? 520 : .infinity)
+    }
+
     @ViewBuilder
     private func actions(for book: Book) -> some View {
         Button { editing = book } label: { Label("重命名", systemImage: "pencil") }
@@ -149,14 +169,17 @@ struct Bookshelf: View {
                 HStack(spacing: 14) {
                     Cover.stock(Cover.number(book.title))
                         .frame(width: 42, height: 60).clipped().cornerRadius(4)
+                        .allowsHitTesting(false)
                     VStack(alignment: .leading, spacing: 5) {
                         Text(book.title).font(.headline).lineLimit(2)
                         Text(book.cloudOnly ? "恢复时下载原件" : "\(book.format.uppercased()) · \(book.markCount) 个书签")
                             .font(.caption).foregroundStyle(.secondary)
                     }
                     Spacer()
-                    Button("恢复") { store.setTrashed(book, false) }
-                        .buttonStyle(.bordered).accessibilityIdentifier("restore-book")
+                    Button { store.setTrashed(book, false) } label: {
+                        Text("恢复").frame(minWidth: 44, minHeight: 32).contentShape(Rectangle())
+                    }
+                    .buttonStyle(.bordered).accessibilityIdentifier("restore-book")
                 }
             }
         }
@@ -200,6 +223,7 @@ struct Bookshelf: View {
                                        .init(color: base.opacity(0), location: 0.94)],
                                startPoint: .leading, endPoint: .trailing)
             }
+            .allowsHitTesting(false)
             VStack(alignment: .leading, spacing: 7) {
                 Text(book.started ? "上次阅读" : "最近添加").font(.caption)
                 Text(book.title).font(wide ? .largeTitle.bold() : .title2.bold()).lineLimit(1)
@@ -209,6 +233,9 @@ struct Bookshelf: View {
             }.padding(.horizontal, 20).foregroundStyle(.white)
         }
         .frame(height: wide ? 232 : 168).background(base).clipShape(RoundedRectangle(cornerRadius: 18))
+        // The scaled artwork can extend beyond the clip. Keep the banner's
+        // actual hit area out of the adjacent row of filters.
+        .contentShape(RoundedRectangle(cornerRadius: 18))
     }
 }
 
@@ -239,6 +266,7 @@ private struct Jacket: View {
             Text(caption).lineLimit(1).font(.caption).foregroundStyle(.secondary).padding(.trailing, 30)
         }
         .multilineTextAlignment(.leading)
+        .contentShape(Rectangle())
         .task(id: book.id) {
             guard book.format != "txt" else { return }
             let db = self.db

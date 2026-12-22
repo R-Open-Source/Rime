@@ -61,7 +61,10 @@ final class ReaderUITests: XCTestCase {
         control("delete-book", label: "删除", in: app).tap()
         control("移至最近删除", in: app).tap()
         XCTAssertTrue(app.buttons["undo-trash"].waitForExistence(timeout: 8))
-        control("最近删除", in: app).tap()
+        let trash = app.buttons["filter-trash"]
+        XCTAssertTrue(trash.waitForExistence(timeout: 8))
+        XCTAssertTrue(trash.isHittable, "The recently deleted filter must accept a real tap")
+        trash.tap()
         tap("restore-book", in: app)
         XCTAssertTrue(renamed.waitForExistence(timeout: 8))
         app.terminate()
@@ -72,8 +75,7 @@ final class ReaderUITests: XCTestCase {
         XCTAssertTrue(app.buttons["unmark"].waitForExistence(timeout: 8))
     }
 
-    // SwiftUI can expose a Menu or a segmented button under different
-    // element types on iPhone and iPad. Use the identifier and visible text.
+    // SwiftUI menus can use different element types on iPhone and iPad.
     private func control(_ identifier: String, label: String? = nil, in app: XCUIApplication) -> XCUIElement {
         let item = app.descendants(matching: .any).matching(
             NSPredicate(format: "identifier == %@ OR label == %@", identifier, label ?? identifier)
