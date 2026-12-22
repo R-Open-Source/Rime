@@ -4,7 +4,7 @@
 
 ![rRead 桌面书架，左侧为资料库与最近阅读，主区显示《末班渡船》续读点和三份测试文稿](docs/previews/shelf.png)
 
-[夜间阅读预览](docs/previews/contents-dark.png) · [客户端构建](docs/clients.md) · [自托管同步](#自托管同步) · [客户端更新](docs/updates.md) · [开发计划](ROADMAP.md)
+[夜间阅读预览](docs/previews/contents-dark.png) · [客户端构建](docs/clients.md) · [自托管同步](#自托管同步) · [App Store 准备](docs/app-store.md) · [客户端更新](docs/updates.md) · [开发计划](ROADMAP.md)
 
 ## 开发预览版
 
@@ -88,7 +88,7 @@ cargo run --locked -p rread-server
 
 下载和上传按 1 MiB 分块，验证原件 SHA-256。TXT 在压缩收益足够时使用 Zstandard，已压缩的图片和 EPUB 默认原样传输。完整副本需要相应的磁盘空间。设备离线时进度保存在本地，重新联网后可在书架执行“同步书库”。两端进度冲突时打开书籍选择要保留的续读点。
 
-[同步协议和恢复说明](docs/sync.md) · [架构设计及试验记录](DESIGN.md) · [客户端更新](docs/updates.md) · [开发计划](ROADMAP.md)
+[同步协议和恢复说明](docs/sync.md) · [架构设计及试验记录](DESIGN.md) · [隐私政策](docs/privacy.md) · [使用帮助](docs/support.md)
 
 ## 当前限制
 
