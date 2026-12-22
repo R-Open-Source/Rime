@@ -125,6 +125,21 @@ impl Reader {
             notice: String::new(),
             stale: vec![],
         };
+        // Refresh on return to a connected shelf without a polling timer.
+        // Never change the current chapter or disrupt a title being edited.
+        cx.observe_window_activation(window, |s, window, cx| {
+            if window.is_window_active()
+                && s.reading.is_none()
+                && s.popup.is_none()
+                && !s.busy
+                && s.sync.pending.is_none()
+                && s.sync.connected_and_idle()
+            {
+                s.synchronize(cx);
+                cx.notify();
+            }
+        })
+        .detach();
         cx.on_app_quit(|s, cx| {
             let progress = s.progress.clone();
             let root = s.root.clone();

@@ -43,6 +43,7 @@ struct Bookshelf: View {
     let onImport: () -> Void
     @State private var editing: Book?
     @State private var removing: Book?
+    @Environment(\.scenePhase) private var scenePhase
     #if os(iOS)
     @Environment(\.horizontalSizeClass) private var widthClass
     private var wide: Bool { widthClass == .regular }
@@ -94,6 +95,12 @@ struct Bookshelf: View {
             }
             .padding(.horizontal, wide ? 30 : 18).padding(.bottom, 30)
             .buttonStyle(.plain)
+        }
+        .onChange(of: scenePhase) { _, phase in
+            if phase == .active, store.connected, !store.busy, !store.syncing,
+               store.pendingServer == nil, editing == nil, removing == nil {
+                store.sync()
+            }
         }
         .sheet(item: $editing) { book in
             RenameBook(book: book) { store.rename(book, to: $0) }

@@ -473,6 +473,43 @@ fn check_book_controls(
     };
     let name = "《末班渡船》校订本 · 第一卷";
     let original = db.book(id)?;
+    cx.update_window(window.into(), |_, w, cx| {
+        w.simulate_mouse_move(point(px(292.), px(384.)), cx);
+    })?;
+    paint(cx)?;
+    key(cx, "f2")?;
+    ensure!(
+        panel(cx)? == "rename",
+        "F2 over a cover did not start a rename"
+    );
+    key(cx, "backspace")?;
+    key(cx, "enter")?;
+    ensure!(panel(cx)? == "rename", "Empty title was accepted");
+    window.update(cx, |s, w, cx| {
+        s.replace_text_in_range(None, &"灯".repeat(251), w, cx);
+    })?;
+    key(cx, "enter")?;
+    ensure!(panel(cx)? == "rename", "Overlong title was accepted");
+    key(cx, "escape")?;
+    ensure!(
+        db.book(id)?.title == original.title,
+        "Cancelled edit was saved"
+    );
+    cx.update_window(window.into(), |_, w, cx| {
+        w.simulate_mouse_move(point(px(317.), px(396.)), cx);
+    })?;
+    paint(cx)?;
+    ensure!(
+        window.read_with(cx, |s, _| s.hovered.as_deref() == Some(id))?,
+        "Cover did not take hover"
+    );
+    key(cx, "cmd-backspace")?;
+    ensure!(
+        panel(cx)? == "remove",
+        "Delete shortcut missed its confirmation"
+    );
+    key(cx, "escape")?;
+    ensure!(!db.book(id)?.trashed, "Cancelled shortcut removed a book");
     click(cx, 367., 589., MouseButton::Left)?;
     capture(cx, "actions")?;
     ensure!(panel(cx)? == "menu", "More button routed to {}", panel(cx)?);

@@ -12,11 +12,11 @@ pub(super) struct Connection {
     since: Option<std::time::Instant>,
 }
 impl Connection {
-    pub fn can_disconnect(&self) -> bool {
+    pub fn connected_and_idle(&self) -> bool {
         self.config.is_some() && !self.active
     }
     pub fn disconnect(&mut self) {
-        if self.can_disconnect() {
+        if self.connected_and_idle() {
             self.generation += 1;
             self.config = None;
             self.pending = None;

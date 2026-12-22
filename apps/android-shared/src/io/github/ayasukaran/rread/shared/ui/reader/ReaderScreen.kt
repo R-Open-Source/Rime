@@ -10,6 +10,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import io.github.ayasukaran.rread.shared.DocumentPicker
@@ -31,6 +33,10 @@ fun ReaderScreen(
     CompositionLocalProvider(LocalPalette provides colors, SpatialWindow provides spatial) {
         val reading = state.reading
         var managedId by rememberSaveable { mutableStateOf<String?>(null) }
+        LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
+            if (reading == null && managedId == null && state.connected && state.pendingServer == null &&
+                !state.busy && !state.syncing) dispatch(Event.Sync)
+        }
         val surface = if (reading == null) colors.background else colors.paper
         Box(Modifier.fillMaxSize().background(surface)) {
             Box(

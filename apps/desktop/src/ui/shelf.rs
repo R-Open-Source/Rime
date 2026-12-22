@@ -251,7 +251,7 @@ impl Reader {
                         ))
                         .child(label(status, 13., p.muted)),
                 )
-                .when(self.sync.can_disconnect(), |row| {
+                .when(self.sync.connected_and_idle(), |row| {
                     row.child(
                         afford("disconnect", Action::Disconnect, cx)
                             .p_2()

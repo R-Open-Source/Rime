@@ -2,6 +2,7 @@ package io.github.ayasukaran.rread
 
 import android.graphics.Bitmap
 import android.net.Uri
+import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.ViewModelProvider
 import io.github.ayasukaran.rread.shared.ui.reader.Event
 import io.github.ayasukaran.rread.shared.ui.reader.ReaderViewModel
@@ -179,6 +180,53 @@ class ReaderJourney {
                 }
                 assertEquals(0, JSONObject(db.syncLibrary(server, token)).getInt("received_bytes"))
                 assertEquals(book.title, Book.parse(db.listBooks()).single { it.id == book.id }.title)
+            }
+        } finally {
+            root.deleteRecursively()
+        }
+    }
+
+    // Run this test with separate, empty app storage and a test-only sync file.
+    @Test
+    fun refreshOnResume() {
+        val config = File(context.cacheDir, "integration.json")
+        assumeTrue(config.isFile)
+        val cfg = JSONObject(config.readText())
+        val server = cfg.getString("server")
+        val token = cfg.getString("token")
+        val model = compose.runOnIdle { ViewModelProvider(compose.activity)[ReaderViewModel::class.java] }
+        compose.waitUntil(10000) { !model.state.value.busy }
+        assumeTrue(model.state.value.books.isEmpty())
+        compose.runOnIdle { model.dispatch(Event.Selected(Uri.fromFile(config), true)) }
+        exact("确认同步")
+        waitFor("末班渡船")
+        val book = model.state.value.books.single { it.title == "末班渡船" }
+        val root = Files.createTempDirectory(context.cacheDir.toPath(), "second-client-").toFile()
+        try {
+            MobileLibrary(root.absolutePath).use { second ->
+                second.syncLibrary(server, token)
+                compose.activityRule.scenario.moveToState(Lifecycle.State.CREATED)
+                second.renameBook(book.id, "外出的渡船")
+                second.syncLibrary(server, token)
+                compose.activityRule.scenario.moveToState(Lifecycle.State.RESUMED)
+                waitFor("外出的渡船")
+                compose.activityRule.scenario.moveToState(Lifecycle.State.CREATED)
+                second.setTrashed(book.id, true)
+                second.syncLibrary(server, token)
+                compose.activityRule.scenario.moveToState(Lifecycle.State.RESUMED)
+                compose.waitUntil(10000) {
+                    model.state.value.books.any { it.id == book.id && it.trashed }
+                }
+                compose.onAllNodesWithText("外出的渡船").assertCountEquals(0)
+                exact("最近删除")
+                waitFor("外出的渡船")
+                exact("恢复")
+                waitFor("继续阅读")
+                compose.waitUntil(10000) { !model.state.value.syncing && !model.state.value.busy }
+                second.syncLibrary(server, token)
+                assertTrue(Book.parse(second.listBooks()).any { it.id == book.id })
+                second.renameBook(book.id, book.title)
+                second.syncLibrary(server, token)
             }
         } finally {
             root.deleteRecursively()

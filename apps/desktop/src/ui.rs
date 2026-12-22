@@ -165,12 +165,16 @@ impl Render for Reader {
         } else {
             self.shelf(f32::from(w.viewport_size().width), p, cx)
         };
-        let status = if !self.notice.is_empty() {
-            self.notice.clone()
-        } else if self.sync.status.starts_with("待同步") {
-            self.sync.status.clone()
+        // A successful local change may still need to sync. Keep the Undo
+        // button and local result visible alongside the network failure.
+        let status = if self.sync.status.starts_with("待同步") {
+            if self.notice.is_empty() {
+                self.sync.status.clone()
+            } else {
+                format!("{} · {}", self.notice, self.sync.status)
+            }
         } else {
-            String::new()
+            self.notice.clone()
         };
         div()
             .id("reader")
