@@ -87,15 +87,20 @@ internal fun ColumnScope.ReadingPane(state: ReaderUiState, reading: Reading, dis
 @Composable
 private fun ColumnScope.Contents(reading: Reading, dispatch: (Event) -> Unit) {
     val colors = LocalPalette.current
+    val (front, body) = remember(reading.contents) { reading.contents.partition { it.front } }
+    val current = reading.contents.lastOrNull { it.at.part <= reading.page.at.part }
+    var expanded by remember(reading.book.id) { mutableStateOf(current?.front == true) }
     LazyColumn(Modifier.weight(1f).fillMaxWidth(), contentPadding = PaddingValues(vertical = 12.dp)) {
         if (reading.marks.isNotEmpty()) {
             item { Label("书签", Modifier.padding(horizontal = 12.dp), 14, colors.secondary) }
-            items(reading.marks) { target -> Chapter(target, target.at == reading.page.at, dispatch) }
+            items(reading.marks) { target -> Chapter(target, target.at == reading.pageBookmark?.at, dispatch) }
         }
         item { Label("目录", Modifier.padding(12.dp), 14, colors.secondary) }
-        items(reading.contents) { target ->
-            Chapter(target, target.at.part == reading.page.at.part, dispatch)
+        if (front.isNotEmpty()) {
+            item { Command(if (expanded) "收起卷首" else "展开卷首", expanded) { expanded = !expanded } }
+            if (expanded) items(front) { Chapter(it, it == current, dispatch) }
         }
+        items(body) { Chapter(it, it == current, dispatch) }
     }
 }
 

@@ -1,5 +1,7 @@
 //! Local-first library. Every title is identified by the digest of its original file.
 mod formats;
+mod outline;
+pub use outline::Outline;
 mod pages;
 mod sync;
 use anyhow::{Context, Result, ensure};

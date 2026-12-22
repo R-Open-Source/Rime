@@ -70,7 +70,7 @@ class RustBooks(private val context: Context) : ReaderRepository {
         val cached = previous?.takeIf { it.book.id == book.id }
         val contents = cached?.contents ?: JSONArray(db.contents(book.id)).mapArray {
             val pair = getJSONArray(it)
-            Entry(Anchor(pair.getInt(0).toUInt()), pair.getString(1))
+            Entry(Anchor(pair.getInt(0).toUInt()), pair.getString(1), pair.optBoolean(2))
         }
         return Reading(book, page, contents, cached?.marks ?: marks(book.id))
     }
@@ -79,7 +79,8 @@ class RustBooks(private val context: Context) : ReaderRepository {
         val page = reading.page
         val excerpt = page.body.lineSequence().firstOrNull()?.take(36).orEmpty()
         val label = if (page.image != null) "第 ${page.at.number} 页" else excerpt.ifBlank { page.label }
-        db.toggleBookmark(reading.book.id, page.at.part, page.at.offset, label)
+        val at = reading.pageBookmark?.at ?: page.at
+        db.toggleBookmark(reading.book.id, at.part, at.offset, label)
         return marks(reading.book.id)
     }
 

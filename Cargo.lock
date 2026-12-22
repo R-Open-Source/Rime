@@ -5205,6 +5205,7 @@ dependencies = [
  "serde_json",
  "tempfile",
  "unicode-segmentation",
+ "zip",
 ]
 
 [[package]]

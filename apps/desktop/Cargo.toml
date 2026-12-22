@@ -6,7 +6,7 @@ license.workspace = true
 authors.workspace = true
 
 [features]
-visual-tests = ["gpui_platform/test-support"]
+visual-tests = ["gpui_platform/test-support", "dep:zip"]
 
 [dependencies]
 anyhow.workspace = true
@@ -19,6 +19,7 @@ tempfile = "3"
 serde.workspace = true
 serde_json.workspace = true
 unicode-segmentation = "1"
+zip = { version = "9", default-features = false, optional = true }
 
 [build-dependencies]
 cc = "1"

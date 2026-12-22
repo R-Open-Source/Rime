@@ -10,7 +10,7 @@ data class Anchor(val part: UInt, val offset: UInt = 0u) {
     }
 }
 
-data class Entry(val at: Anchor, val name: String)
+data class Entry(val at: Anchor, val name: String, val front: Boolean = false)
 
 data class Book(
     val id: String, val title: String, val format: String, val parts: Int,
@@ -56,7 +56,12 @@ data class Page(
 }
 
 data class Reading(val book: Book, val page: Page, val contents: List<Entry>, val marks: List<Entry>) {
-    val marked get() = marks.any { it.at == page.at }
+    val pageBookmark get() = marks.firstOrNull {
+        val next = page.next
+        it.at.part == page.at.part && it.at.offset >= page.at.offset &&
+            (next == null || next.part != it.at.part || it.at.offset < next.offset)
+    }
+    val marked get() = pageBookmark != null
 }
 
 data class Layout(val columns: UInt = 34u, val rows: UInt = 14u)

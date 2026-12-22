@@ -156,7 +156,7 @@ final class BookStore: ObservableObject {
 
     func mark() {
         guard let current = reading else { return }
-        let at = current.page.position
+        let at = current.pageBookmark?.position ?? current.page.position
         let name = current.book.comic ? "第 \(at.number) 页" : String(current.page.body.prefix(36))
         work({ db in
             try db.toggleBookmark(id: current.book.id, part: at.part, offset: at.offset, label: name)

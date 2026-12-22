@@ -12,7 +12,6 @@ mod art;
 mod flow;
 #[cfg(target_os = "macos")]
 mod mac_menu;
-mod outline;
 mod progress;
 mod search;
 mod sync;
@@ -24,7 +23,7 @@ struct Reading {
     book: Book,
     page: Page,
     marks: Vec<Bookmark>,
-    toc: Arc<outline::Outline>,
+    toc: Arc<rread_core::Outline>,
     image: Option<Arc<RenderImage>>,
 }
 #[derive(Clone)]
@@ -221,19 +220,8 @@ impl Reader {
             move || {
                 let lib = Library::open(root)?;
                 let book = lib.book(&id)?;
-                let toc = Arc::new(outline::Outline::new(&book, lib.contents(&id)?));
-                let fresh =
-                    !book.dirty && book.revision == 0 && book.position == Location::default();
-                let anchor = at.unwrap_or_else(|| {
-                    if fresh {
-                        Location {
-                            part: toc.start(),
-                            offset: 0,
-                        }
-                    } else {
-                        book.position
-                    }
-                });
+                let toc = Arc::new(lib.outline(&book)?);
+                let anchor = toc.open_at(&book, at);
                 let mut page = lib.page(&id, anchor, layout)?;
                 let source = if book.comic() {
                     None
@@ -248,7 +236,7 @@ impl Reader {
                     .as_deref()
                     .map(|p| decode(p, width))
                     .transpose()?;
-                lib.displayed(&id, anchor, &page, at.is_some() || fresh)?;
+                lib.displayed(&id, anchor, &page, at.is_some() || anchor != book.position)?;
                 let book = lib.book(&id)?;
                 let marks = lib.marks(&id)?;
                 Ok((

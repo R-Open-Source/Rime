@@ -47,9 +47,17 @@ impl MobileLibrary {
         rows: u32,
     ) -> Result<String> {
         let db = self.open()?;
-        let at = match part {
-            Some(part) => Location { part, offset },
-            None => db.book(&id).map_err(error)?.position,
+        let (at, moved) = match part {
+            Some(part) => (Location { part, offset }, true),
+            None => {
+                let book = db.book(&id).map_err(error)?;
+                if book.format == "epub" && !book.dirty && book.revision == 0 {
+                    let anchor = db.outline(&book).map_err(error)?.open_at(&book, None);
+                    (anchor, anchor != book.position)
+                } else {
+                    (book.position, false)
+                }
+            }
         };
         let page = db
             .page(
@@ -61,12 +69,20 @@ impl MobileLibrary {
                 },
             )
             .map_err(error)?;
-        db.displayed(&id, at, &page, part.is_some())
-            .map_err(error)?;
+        db.displayed(&id, at, &page, moved).map_err(error)?;
         serde_json::to_string(&page).map_err(error)
     }
     pub fn contents(&self, id: String) -> Result<String> {
-        serde_json::to_string(&self.open()?.contents(&id).map_err(error)?).map_err(error)
+        let db = self.open()?;
+        let book = db.book(&id).map_err(error)?;
+        let outline = db.outline(&book).map_err(error)?;
+        let entries = outline
+            .items
+            .iter()
+            .enumerate()
+            .map(|(index, (part, _))| (*part, outline.name(index), index < outline.front))
+            .collect::<Vec<_>>();
+        serde_json::to_string(&entries).map_err(error)
     }
     pub fn bookmarks(&self, id: String) -> Result<String> {
         serde_json::to_string(&self.open()?.marks(&id).map_err(error)?).map_err(error)

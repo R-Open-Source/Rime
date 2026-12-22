@@ -120,8 +120,22 @@ private struct RootView: View {
         }.font(.title3).frame(minHeight: 48)
     }
 
+    private func chapterLink(_ chapter: Chapter, _ book: Book, _ selected: UInt32?) -> some View {
+        Button {
+            panel = false
+            store.open(book, at: chapter.position)
+        } label: {
+            HStack {
+                Text(book.comic ? "第 \(chapter.id + 1) 页" : chapter.label)
+                if chapter.id == selected { Image(systemName: "checkmark") }
+            }
+        }.accessibilityIdentifier("chapter-\(chapter.id)")
+    }
+
     private func contents(_ reading: Reading) -> some View {
-        NavigationStack {
+        let front = reading.chapters.prefix(while: \.front)
+        let selected = reading.currentChapter
+        return NavigationStack {
             List {
                 Section("书签") {
                     if reading.marks.isEmpty { Text("暂无书签").foregroundStyle(.secondary) }
@@ -130,16 +144,15 @@ private struct RootView: View {
                     }
                 }
                 Section("目录") {
-                    ForEach(reading.chapters) { chapter in
-                        Button {
-                            panel = false
-                            store.open(reading.book, at: chapter.position)
-                        } label: {
-                            HStack {
-                                Text(chapter.label)
-                                if chapter.id == reading.page.position.part { Image(systemName: "checkmark") }
+                    if !front.isEmpty {
+                        DisclosureGroup("卷首") {
+                            ForEach(front) { chapter in
+                                chapterLink(chapter, reading.book, selected)
                             }
-                        }.accessibilityIdentifier("chapter-\(chapter.id)")
+                        }
+                    }
+                    ForEach(reading.chapters.dropFirst(front.count)) { chapter in
+                        chapterLink(chapter, reading.book, selected)
                     }
                 }
             }

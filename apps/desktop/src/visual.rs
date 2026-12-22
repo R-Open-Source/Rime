@@ -297,6 +297,91 @@ fn check_scrolling(
         last.part <= start.part + 1,
         "Could not scroll back through the reloaded range"
     );
+    command(cx, Action::Home)?;
+    // Even a screen taller than a handful of tiny chapters must keep moving.
+    let short = tmp.join("极短章节.txt");
+    std::fs::write(
+        &short,
+        (1..=360)
+            .map(|i| format!("第{i}章 字\n光。\n"))
+            .collect::<String>(),
+    )?;
+    let short_book = db.import(short)?;
+    command(cx, Action::Open(short_book.id))?;
+    for _ in 0..10 {
+        scroll(cx, 600., ScrollDelta::Pixels(point(px(0.), px(-610.))))?;
+    }
+    ensure!(
+        position(cx)?.part >= 30,
+        "Short sections stopped scrolling at {:?}",
+        position(cx)?
+    );
+    let final_chapter = Location {
+        part: short_book.parts - 1,
+        offset: 0,
+    };
+    command(cx, Action::Jump(final_chapter))?;
+    ensure!(
+        position(cx)? == final_chapter,
+        "Jumping to the last short chapter changed the anchor to {:?}",
+        position(cx)?
+    );
+    command(cx, Action::Home)?;
+    // Use original artwork, independent of the user's documents, for two
+    // different geometries. The first image is taller than the viewport at fit-width.
+    let comic_path = tmp.join("翻页.cbz");
+    let mut archive = zip::ZipWriter::new(std::fs::File::create(&comic_path)?);
+    for (name, bytes) in [
+        (
+            "1.png",
+            include_bytes!("../../ios/rRead/Assets.xcassets/AppIcon.appiconset/AppIcon.png")
+                .as_slice(),
+        ),
+        (
+            "2.png",
+            include_bytes!("../assets/landscapes.png").as_slice(),
+        ),
+    ] {
+        archive.start_file(
+            name,
+            zip::write::SimpleFileOptions::default()
+                .compression_method(zip::CompressionMethod::Stored),
+        )?;
+        std::io::Write::write_all(&mut archive, bytes)?;
+    }
+    archive.finish()?;
+    let comic = db.import(&comic_path)?;
+    command(cx, Action::Open(comic.id))?;
+    scroll(cx, 620., ScrollDelta::Lines(point(0., -1.)))?;
+    ensure!(position(cx)?.part == 1, "Comic wheel did not turn a page");
+    command(cx, Action::Prev)?;
+    command(cx, Action::Fit)?;
+    window.update(cx, |s, _, _| {
+        s.last_wheel_turn = None;
+    })?;
+    scroll(cx, 620., ScrollDelta::Pixels(point(px(0.), px(-129.))))?;
+    window.read_with(cx, |s, _| {
+        let handle = &s.comic_strip;
+        assert!(
+            handle.offset().y < px(0.),
+            "Image did not scroll: {:?}, max {:?}",
+            handle.offset(),
+            handle.max_offset()
+        );
+    })?;
+    ensure!(position(cx)?.part == 0, "Image turned before the bottom");
+    for _ in 0..10 {
+        scroll(cx, 620., ScrollDelta::Lines(point(0., -8.)))?;
+        if position(cx)?.part == 1 {
+            break;
+        }
+    }
+    ensure!(
+        position(cx)?.part == 1,
+        "Wheel did not advance after the bottom edge"
+    );
+    command(cx, Action::Home)?;
+    println!("Comic wheel, fit-width image and bottom edge passed");
     println!(
         "Native wheel and touchpad, independent outline, reflow, keyboard, forward/back chapter changes, mark and reopen OK"
     );

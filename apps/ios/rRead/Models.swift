@@ -37,6 +37,7 @@ struct Bookmark: Decodable, Identifiable, Sendable {
 
 struct Chapter: Identifiable, Decodable, Sendable {
     let id: UInt32
+    let front: Bool
     let label: String
     var position: Anchor { .init(part: id, offset: 0) }
 
@@ -44,6 +45,7 @@ struct Chapter: Identifiable, Decodable, Sendable {
         var pair = try decoder.unkeyedContainer()
         id = try pair.decode(UInt32.self)
         label = try pair.decode(String.self)
+        front = pair.isAtEnd ? false : try pair.decode(Bool.self)
     }
 }
 
@@ -70,7 +72,16 @@ struct Reading: Sendable {
     var page: Page
     var marks: [Bookmark]
     let chapters: [Chapter]
-    var marked: Bool { marks.contains { $0.position == page.position } }
+    var currentChapter: UInt32? { chapters.last { $0.id <= page.position.part }?.id }
+    var pageBookmark: Bookmark? {
+        marks.first { mark in
+            let at = mark.position
+            guard at.part == page.position.part, at.offset >= page.position.offset else { return false }
+            if let next = page.next, next.part == at.part { return at.offset < next.offset }
+            return true
+        }
+    }
+    var marked: Bool { pageBookmark != nil }
 }
 
 struct Layout: Hashable, Sendable {

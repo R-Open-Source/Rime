@@ -148,10 +148,12 @@ impl Reader {
             let (width, height) = (flow.width, flow.line_height);
             let family = flow.font.clone();
             canvas = canvas.child(
-                uniform_list("reading-lines", lines.len(), move |visible, _, _| {
+                uniform_list("reading-lines", flow.row_count(), move |visible, _, _| {
                     visible
                         .map(|i| {
-                            let line = &lines[i];
+                            let Some(line) = lines.get(i) else {
+                                return row().w_full().h(height);
+                            };
                             row().w_full().h(height).justify_center().child(
                                 div()
                                     .w(width)

@@ -3,19 +3,55 @@
 use super::*;
 use std::rc::Rc;
 
-const RADIUS: u32 = 4;
+const MIN_NEIGHBORS: u32 = 4;
+const MAX_NEIGHBORS: u32 = 192;
+const SIDE_BYTES: usize = 12 * 1024;
 
 pub(super) struct Source {
     parts: Vec<(u32, String)>,
     total: u32,
+    center: u32,
 }
 
 impl Source {
     pub fn read(db: &Library, book: &Book, part: u32) -> Result<Self> {
-        let range = part.saturating_sub(RADIUS)..(part + RADIUS + 1).min(book.parts);
+        // A fixed chapter count can fit entirely on screen in an anthology.
+        // Extend only the short side, in small batches, without reading the book.
+        let mut parts = Vec::new();
+        for forward in [false, true] {
+            let available = if forward { book.parts - part - 1 } else { part }.min(MAX_NEIGHBORS);
+            let mut count = 0;
+            let mut bytes = 0;
+            while count < available && (count < MIN_NEIGHBORS || bytes < SIDE_BYTES) {
+                let step = if count == 0 { MIN_NEIGHBORS } else { 8 };
+                let end = (count + step).min(available);
+                let range = if forward {
+                    part + count + 1..part + end + 1
+                } else {
+                    part - end..part - count
+                };
+                let mut batch = db.text_window(&book.id, range)?;
+                if !forward {
+                    batch.reverse();
+                }
+                for item in batch {
+                    bytes += item.1.len();
+                    parts.push(item);
+                    count += 1;
+                    if count >= MIN_NEIGHBORS && bytes >= SIDE_BYTES {
+                        break;
+                    }
+                }
+            }
+            if !forward {
+                parts.reverse();
+                parts.extend(db.text_window(&book.id, part..part + 1)?);
+            }
+        }
         Ok(Self {
-            parts: db.text_window(&book.id, range)?,
+            parts,
             total: book.parts,
+            center: part,
         })
     }
 
@@ -30,7 +66,8 @@ impl Source {
     fn needs_more(&self, part: u32) -> bool {
         let first = self.parts[0].0;
         let last = self.parts.last().unwrap().0;
-        first > 0 && part <= first + 1 || last + 1 < self.total && part + 1 >= last
+        first > 0 && part <= first + (self.center - first) / 2
+            || last + 1 < self.total && part >= last - (last - self.center) / 2
     }
 }
 
@@ -50,6 +87,8 @@ pub(super) struct Flow {
     pub width: Pixels,
     size: i32,
     y: Pixels,
+    tail_anchor: usize,
+    height_hint: Pixels,
     loading: bool,
     replace: Option<Source>,
 }
@@ -65,6 +104,8 @@ impl Flow {
             width: px(0.),
             size: 0,
             y: px(0.),
+            tail_anchor: 0,
+            height_hint: px(0.),
             loading: false,
             replace: None,
         }
@@ -142,6 +183,17 @@ impl Flow {
         let wanted = rows
             .partition_point(|r| (r.at.part, r.at.offset) <= (at.part, at.offset))
             .saturating_sub(1);
+        // Allow a last chapter shorter than a viewport to land at its
+        // heading. A bookmark even closer to the end must remain exact too.
+        self.tail_anchor = if self.source.parts.last().unwrap().0 + 1 == self.source.total {
+            let last = self.source.total - 1;
+            let title = rows
+                .partition_point(|row| (row.at.part, row.at.offset) <= (last, 0))
+                .saturating_sub(1);
+            title.max(wanted)
+        } else {
+            0
+        };
         self.rows = Rc::new(rows);
         self.y = height * (wanted as f32 + intra);
         self.scroll().set_offset(point(px(0.), -self.y));
@@ -184,6 +236,17 @@ impl Flow {
         true
     }
 
+    pub fn row_count(&self) -> usize {
+        let height = self.scroll().bounds().size.height;
+        let viewport = if height > px(0.) {
+            height
+        } else {
+            self.height_hint
+        };
+        let visible = (viewport / self.line_height).ceil() as usize;
+        self.rows.len().max(self.tail_anchor + visible)
+    }
+
     pub fn can_move(&self, forward: bool) -> bool {
         let handle = self.scroll();
         if forward {
@@ -214,7 +277,10 @@ impl Reader {
         let (Some(flow), Some(r)) = (&mut self.flow, &mut self.reading) else {
             return;
         };
+        let old_part = r.page.position.part;
         let changed = flow.observe(r);
+        let changed_part = r.page.position.part != old_part;
+        flow.height_hint = (w.viewport_size().height - px(132.)).max(px(1.));
         let anchor = r.page.position;
         let font_size = self.appearance.font;
         let height = px((font_size as f32 * self.appearance.spacing).round());
@@ -263,6 +329,7 @@ impl Reader {
         }
         if changed {
             if self.panel
+                && changed_part
                 && let Some(reader) = self.reading.as_ref()
             {
                 self.reveal_chapter(reader);

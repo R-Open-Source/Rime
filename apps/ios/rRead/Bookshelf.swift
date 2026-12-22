@@ -41,7 +41,15 @@ func thumbnail(_ source: CGImageSource, pixels: Int) -> CGImage? {
 struct Bookshelf: View {
     @ObservedObject var store: BookStore
     let onImport: () -> Void
-    private let grid = [GridItem(.adaptive(minimum: 100, maximum: 175), spacing: 16)]
+    #if os(iOS)
+    @Environment(\.horizontalSizeClass) private var widthClass
+    private var wide: Bool { widthClass == .regular }
+    #else
+    private let wide = false
+    #endif
+    private var grid: [GridItem] {
+        [GridItem(.adaptive(minimum: wide ? 152 : 100, maximum: wide ? 194 : 175), spacing: wide ? 24 : 16)]
+    }
 
     var body: some View {
         ScrollView {
@@ -69,7 +77,7 @@ struct Bookshelf: View {
                     }
                 }
             }
-            .padding(.horizontal, 18).padding(.bottom, 30)
+            .padding(.horizontal, wide ? 30 : 18).padding(.bottom, 30)
             .buttonStyle(.plain)
         }
     }
@@ -78,7 +86,7 @@ struct Bookshelf: View {
         VStack(spacing: 14) {
             HStack(spacing: 12) {
                 ForEach([1, 0, 2], id: \.self) { i in
-                    let width: CGFloat = i == 0 ? 104 : 81
+                    let width: CGFloat = (i == 0 ? 104 : 81) * (wide ? 1.45 : 1)
                     Cover.stock(i)
                         .frame(width: width, height: width * 1.46)
                         .clipShape(RoundedRectangle(cornerRadius: 5))
@@ -97,7 +105,7 @@ struct Bookshelf: View {
         }
         .multilineTextAlignment(.center)
         .frame(maxWidth: .infinity)
-        .padding(.top, 72)
+        .padding(.top, wide ? 148 : 72)
     }
 
     private func latest(_ book: Book) -> some View {
@@ -114,13 +122,13 @@ struct Bookshelf: View {
             }
             VStack(alignment: .leading, spacing: 7) {
                 Text(book.started ? "上次阅读" : "最近添加").font(.caption)
-                Text(book.title).font(.title2.bold()).lineLimit(1)
+                Text(book.title).font(wide ? .largeTitle.bold() : .title2.bold()).lineLimit(1)
                 Text(book.status).font(.footnote).lineLimit(1)
                 Label(book.started ? "继续阅读" : "开始阅读", systemImage: "arrow.right")
                     .font(.subheadline.bold()).padding(.top, 8)
             }.padding(.horizontal, 20).foregroundStyle(.white)
         }
-        .frame(height: 168).background(base).clipShape(RoundedRectangle(cornerRadius: 18))
+        .frame(height: wide ? 232 : 168).background(base).clipShape(RoundedRectangle(cornerRadius: 18))
     }
 }
 

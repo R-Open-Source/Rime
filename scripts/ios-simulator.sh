@@ -27,7 +27,10 @@ xcrun simctl status_bar "$sim" override --time 9:41 --batteryState charged --bat
 args=(-quiet -project apps/ios/rRead.xcodeproj -scheme rRead -destination "platform=iOS Simulator,id=$sim"
     -configuration Debug -parallel-testing-enabled NO -derivedDataPath "$RUNNER_TEMP/ios-simulator"
     ONLY_ACTIVE_ARCH=YES)
-xcodebuild "${args[@]}" CURRENT_PROJECT_VERSION=1 -resultBundlePath "$base.xcresult" test
+current=$(awk '/CURRENT_PROJECT_VERSION = / { print int($3); exit }' apps/ios/rRead.xcodeproj/project.pbxproj)
+previous=$((current-1))
+(( previous > 0 ))
+xcodebuild "${args[@]}" CURRENT_PROJECT_VERSION="$previous" -resultBundlePath "$base.xcresult" test
 xcrun xcresulttool export attachments --path "$base.xcresult" --output-path "$base-attachments"
 python3 scripts/ios-check.py screens "$base-attachments" "$RUNNER_TEMP/store-screens" "$model"
 
@@ -40,11 +43,11 @@ version() {
     app=$(xcrun simctl get_app_container "$sim" "$bundle" app)
     plutil -extract CFBundleVersion raw "$app/Info.plist"
 }
-[[ $(version) == 1 ]]
+[[ $(version) == "$previous" ]]
 snapshot > "$base-before.json"
-xcodebuild "${args[@]}" CURRENT_PROJECT_VERSION=2 build
+xcodebuild "${args[@]}" CURRENT_PROJECT_VERSION="$current" build
 xcrun simctl install "$sim" "$RUNNER_TEMP/ios-simulator/Build/Products/Debug-iphonesimulator/rRead.app"
-[[ $(version) == 2 ]]
+[[ $(version) == "$current" ]]
 xcrun simctl launch "$sim" "$bundle"
 sleep 3
 xcrun simctl terminate "$sim" "$bundle"

@@ -1,14 +1,24 @@
-use rread_core::Book;
+use crate::{Book, Library, Location};
+use anyhow::{Result, ensure};
+
+impl Library {
+    /// Build navigation without changing the numbered physical sections used for sync.
+    pub fn outline(&self, book: &Book) -> Result<Outline> {
+        let entries = self.contents(&book.id)?;
+        ensure!(!entries.is_empty(), "找不到书籍目录");
+        Ok(Outline::new(book, entries))
+    }
+}
 
 /// Presentation-only grouping. Stored part numbers and UTF-16 offsets always
 /// refer to the original reading order, including the book's own front matter.
-pub(super) struct Outline {
+pub struct Outline {
     pub items: Vec<(u32, String)>,
     pub front: usize,
 }
 
 impl Outline {
-    pub fn new(book: &Book, raw: Vec<(u32, String)>) -> Self {
+    fn new(book: &Book, raw: Vec<(u32, String)>) -> Self {
         let mut items = raw;
         if !book.comic() {
             items.dedup_by(|a, b| a.1 == b.1);
@@ -47,6 +57,21 @@ impl Outline {
         Self { items, front }
     }
 
+    /// Only unread files with no previous position start after a leading index.
+    /// An explicit jump or synced position, including a front page, takes precedence.
+    pub fn open_at(&self, book: &Book, requested: Option<Location>) -> Location {
+        requested.unwrap_or_else(|| {
+            if !book.dirty && book.revision == 0 && book.position == Location::default() {
+                Location {
+                    part: self.start(),
+                    offset: 0,
+                }
+            } else {
+                book.position
+            }
+        })
+    }
+
     pub fn index(&self, part: u32) -> usize {
         self.items
             .partition_point(|(n, _)| *n <= part)
@@ -77,6 +102,14 @@ impl Outline {
     pub fn name(&self, index: usize) -> &str {
         if index + 1 == self.front {
             "书内目录"
+        } else if index == 0
+            && self.front > 1
+            && !matches!(
+                self.items[0].1.as_str(),
+                "版权" | "版权页" | "封面" | "扉页"
+            )
+        {
+            "书名页"
         } else {
             &self.items[index].1
         }
@@ -86,7 +119,7 @@ impl Outline {
 #[cfg(test)]
 mod tests {
     use super::{Book, Outline};
-    use rread_core::Location;
+    use crate::Location;
     fn outline(names: &[&str]) -> Outline {
         let book = Book {
             id: String::new(),
