@@ -7,12 +7,12 @@ uniffi::setup_scaffolding!();
 
 #[derive(Debug, thiserror::Error, uniffi::Error)]
 pub enum ReaderError {
-    #[error("{message}")]
-    Failed { message: String },
+    #[error("{detail}")]
+    Failed { detail: String },
 }
 fn error(e: impl std::fmt::Display) -> ReaderError {
     ReaderError::Failed {
-        message: format!("{e:#}"),
+        detail: format!("{e:#}"),
     }
 }
 type Result<T> = std::result::Result<T, ReaderError>;

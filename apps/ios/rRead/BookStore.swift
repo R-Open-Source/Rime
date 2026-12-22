@@ -1,0 +1,220 @@
+import Foundation
+import SwiftUI
+
+enum ShelfFilter: String, CaseIterable, Identifiable {
+    case all = "全部", novels = "小说", comics = "漫画", marked = "书签"
+    var id: String { rawValue }
+    func includes(_ book: Book) -> Bool {
+        switch self {
+        case .all: return true
+        case .novels: return !book.comic
+        case .comics: return book.comic
+        case .marked: return book.markCount > 0
+        }
+    }
+}
+
+struct Sample: Identifiable, Sendable {
+    let id: Int
+    let title: String
+    let resource: String
+    static let list = [
+        Sample(id: 0, title: "末班渡船", resource: "last-ferry"),
+        Sample(id: 1, title: "风过芦原", resource: "reeds"),
+        Sample(id: 2, title: "山线来信", resource: "mountain-line")
+    ]
+}
+
+@MainActor
+final class BookStore: ObservableObject {
+    let library: MobileLibrary
+    @Published var books: [Book] = []
+    @Published var filter: ShelfFilter = .all
+    @Published var reading: Reading?
+    @Published var busy = false
+    @Published var syncing = false
+    @Published var notice = ""
+    @Published private(set) var pendingServer: String?
+    @Published private(set) var connected = false
+    private var pending: Server?
+    private var server: Server?
+    private var deferred: Task<Void, Never>?
+    private var queued = false
+    private var resized = false
+    private var layout = Layout(columns: 36, rows: 16)
+    var shelf: [Book] { books.filter(filter.includes) }
+
+    init() {
+        let folder = URL.applicationSupportDirectory.appendingPathComponent("rRead", isDirectory: true)
+        library = MobileLibrary(root: folder.path)
+        home()
+    }
+
+    private func work<T: Sendable>(_ job: @escaping @Sendable (MobileLibrary) throws -> T,
+                                   apply: @escaping (T) -> Void) {
+        guard !busy else { return }
+        busy = true
+        notice = ""
+        Task {
+            do {
+                let db = library
+                let result = try await Task.detached(priority: .userInitiated) { try job(db) }.value
+                apply(result)
+            } catch {
+                notice = error.localizedDescription
+            }
+            busy = false
+            if resized {
+                resized = false
+                if let current = reading { open(current.book) }
+            }
+        }
+    }
+
+    func home() {
+        work({ try $0.books() }) { books in
+            self.reading = nil
+            self.books = books
+            self.schedule()
+        }
+    }
+
+    func sample(_ sample: Sample) {
+        work({ db in
+            guard let asset = Bundle.main.url(forResource: sample.resource, withExtension: "txt") else {
+                throw InputError.missingExample
+            }
+            let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+            try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+            defer { try? FileManager.default.removeItem(at: dir) }
+            let url = dir.appendingPathComponent(sample.title).appendingPathExtension("txt")
+            try FileManager.default.copyItem(at: asset, to: url)
+            _ = try db.importBook(path: url.path)
+            return try db.books()
+        }, apply: imported)
+    }
+
+    private func imported(_ list: [Book]) {
+        filter = .all
+        books = list
+        schedule()
+    }
+
+    func choose(_ url: URL, config: Bool) {
+        if config {
+            work({ _ in
+                let scoped = url.startAccessingSecurityScopedResource()
+                defer { if scoped { url.stopAccessingSecurityScopedResource() } }
+                return try Server.read(from: url)
+            }) { server in
+                self.pending = server
+                self.pendingServer = server.server
+            }
+        } else {
+            work({ db in
+                let scoped = url.startAccessingSecurityScopedResource()
+                defer { if scoped { url.stopAccessingSecurityScopedResource() } }
+                _ = try db.importBook(path: url.path)
+                return try db.books()
+            }, apply: imported)
+        }
+    }
+
+    func confirm(_ send: Bool) {
+        if send, let next = pending {
+            server = next
+            connected = true
+            sync()
+        }
+        pending = nil
+        pendingServer = nil
+    }
+
+    func disconnect() {
+        guard !syncing else { return }
+        deferred?.cancel()
+        server = nil
+        connected = false
+        notice = ""
+    }
+
+    func open(_ book: Book, at anchor: Anchor? = nil) {
+        let previous = reading
+        let dimensions = layout
+        work({ try $0.open(book, at: anchor, layout: dimensions, previous: previous) }) { page in
+            self.reading = page
+            if previous == nil || anchor != nil { self.schedule() }
+        }
+    }
+
+    func resize(_ next: Layout) {
+        guard next != layout else { return }
+        layout = next
+        guard let current = reading, !current.book.comic else { return }
+        if busy { resized = true } else { open(current.book) }
+    }
+
+    func mark() {
+        guard let current = reading else { return }
+        let at = current.page.position
+        let name = current.book.comic ? "第 \(at.number) 页" : String(current.page.body.prefix(36))
+        work({ db in
+            try db.toggleBookmark(id: current.book.id, part: at.part, offset: at.offset, label: name)
+            return try db.marks(current.book)
+        }) { marks in
+            self.reading?.marks = marks
+            self.schedule()
+        }
+    }
+
+    func resolve(local: Bool) {
+        guard let id = reading?.book.id else { return }
+        work({ db in
+            try db.resolve(id: id, useLocal: local)
+            return try db.books()
+        }) { list in
+            self.reading = nil
+            self.imported(list)
+        }
+    }
+
+    private func schedule() {
+        guard server != nil else { return }
+        deferred?.cancel()
+        deferred = Task {
+            if reading != nil { try? await Task.sleep(for: .milliseconds(1400)) }
+            guard !Task.isCancelled else { return }
+            sync()
+        }
+    }
+
+    func sync() {
+        guard let server else { return }
+        if syncing { queued = true; return }
+        syncing = true
+        let db = library
+        let id = reading?.book.id
+        Task {
+            do {
+                let (newBooks, message) = try await Task.detached(priority: .utility) {
+                    var status = ""
+                    if let id {
+                        try db.sendReading(server: server.server, token: server.token, id: id)
+                    } else {
+                        status = try db.transfer(to: server).summary
+                    }
+                    return (try db.books(), status)
+                }.value
+                books = newBooks
+                if let current = reading, let book = books.first(where: { $0.id == current.book.id }) {
+                    reading?.book = book
+                }
+                if !message.isEmpty { notice = message }
+            } catch {
+                notice = "待同步 · \(error.localizedDescription)"
+            }
+            syncing = false
+            if queued { queued = false; sync() }
+        }
+    }
+}

@@ -59,3 +59,5 @@ AGENTS.md
 /rread-data/
 /sync.json
 /dist/
+/apps/generated/
+**/.scratch/
