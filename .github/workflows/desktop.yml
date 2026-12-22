@@ -1,5 +1,11 @@
 name: Desktop verification
-on: workflow_dispatch
+on:
+  workflow_dispatch:
+    inputs:
+      intel_mac_only:
+        description: Run just the Intel Mac checks when the Apple Silicon queue is unavailable
+        type: boolean
+        default: false
 permissions:
   contents: read
 
@@ -10,7 +16,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        runner: [ubuntu-24.04, windows-2025, macos-15]
+        runner: ${{ fromJSON(inputs.intel_mac_only && '["macos-15-intel"]' || '["ubuntu-24.04","windows-2025","macos-15"]') }}
     steps:
       - uses: actions/checkout@v4
         with:
