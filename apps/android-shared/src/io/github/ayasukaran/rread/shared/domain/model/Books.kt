@@ -15,7 +15,8 @@ data class Entry(val at: Anchor, val name: String, val front: Boolean = false)
 data class Book(
     val id: String, val title: String, val format: String, val parts: Int,
     val position: Anchor, val section: String, val fraction: Double, val started: Boolean,
-    val conflict: Anchor?, val marks: Int
+    val conflict: Anchor?, val marks: Int,
+    val trashed: Boolean = false, val cloudOnly: Boolean = false
 ) {
     val comic get() = format == "cbz" || format == "zip"
     val status get() = when {
@@ -33,7 +34,8 @@ data class Book(
                 item.getInt("parts"), Anchor.from(item.getJSONObject("position")),
                 item.getString("section"), item.getDouble("progress"),
                 item.getBoolean("dirty") || item.getLong("revision") > 0,
-                item.optJSONObject("conflict")?.let(Anchor::from), item.getInt("mark_count")
+                item.optJSONObject("conflict")?.let(Anchor::from), item.getInt("mark_count"),
+                item.optBoolean("trashed"), item.optBoolean("cloud_only")
             )
         }
     }

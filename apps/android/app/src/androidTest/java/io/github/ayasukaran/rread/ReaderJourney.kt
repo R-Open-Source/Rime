@@ -33,9 +33,14 @@ class ReaderJourney {
         waitFor(text)
         compose.onAllNodesWithText(text, substring = true).onFirst().performClick()
     }
-    private fun capture(name: String) {
+    private fun exact(text: String) {
+        compose.waitUntil(10000) { compose.onAllNodesWithText(text).fetchSemanticsNodes().isNotEmpty() }
+        compose.onNodeWithText(text).performClick()
+    }
+    private fun capture(name: String, dialog: Boolean = false) {
         if (InstrumentationRegistry.getArguments().getString("screenshots") != "yes") return
-        val screenshot = compose.onRoot().captureToImage().asAndroidBitmap()
+        val root = if (dialog) compose.onNode(isDialog()) else compose.onRoot()
+        val screenshot = root.captureToImage().asAndroidBitmap()
         File(context.cacheDir, "test-$name.png").outputStream().use {
             screenshot.compress(Bitmap.CompressFormat.PNG, 100, it)
         }
@@ -79,6 +84,54 @@ class ReaderJourney {
         tap("继续阅读")
         waitFor("靠岸")
         waitFor("已标")
+        tap("书架")
+        waitFor("继续阅读")
+        compose.onNodeWithTag("resume-more").performClick()
+        waitFor("重命名")
+        capture("actions", dialog = true)
+        exact("重命名")
+        waitFor("修改书名")
+        compose.onNode(hasSetTextAction()).performTextReplacement("  ")
+        compose.onNodeWithText("保存").assertIsNotEnabled()
+        compose.onNode(hasSetTextAction()).performTextReplacement("《晚班渡船》 校对版")
+        capture("rename", dialog = true)
+        exact("保存")
+        waitFor("书名已更新")
+        compose.onNodeWithTag("resume-more").performClick()
+        exact("重命名")
+        tap("提取书名")
+        exact("保存")
+        waitFor("书名已更新")
+        compose.onAllNodesWithText("晚班渡船").onFirst().assertExists()
+        compose.onNodeWithText("继续阅读", substring = true).performTouchInput { longClick() }
+        exact("删除")
+        exact("取消")
+        waitFor("继续阅读")
+        val id = compose.runOnIdle {
+            ViewModelProvider(compose.activity)[ReaderViewModel::class.java].state.value.books.single().id
+        }
+        compose.onNodeWithTag("more-$id").performClick()
+        exact("删除")
+        exact("移至最近删除")
+        waitFor("已移至最近删除")
+        compose.onNodeWithTag("resume-more").assertDoesNotExist()
+        capture("removed")
+        exact("撤销")
+        waitFor("已恢复到书架")
+        compose.onNodeWithTag("resume-more").performClick()
+        exact("删除")
+        exact("移至最近删除")
+        waitFor("已移至最近删除")
+        compose.activityRule.scenario.recreate()
+        exact("最近删除")
+        waitFor("1 个书签")
+        capture("trash")
+        exact("恢复")
+        waitFor("已恢复到书架")
+        compose.onAllNodesWithText("晚班渡船").onFirst().assertExists()
+        tap("继续阅读")
+        waitFor("靠岸")
+        waitFor("已标")
     }
 
     // The optional config is provisioned into an isolated emulator's private cache.
@@ -102,7 +155,30 @@ class ReaderJourney {
                 val comic = books.first { it.comic && it.title == "test" }
                 val cover = db.cover(comic.id)
                 assertTrue(cover != null && cover.size > 500)
+                db.renameBook(book.id, "渡船手记")
+                db.setTrashed(book.id, true)
+                val removal = JSONObject(db.syncLibrary(server, token))
+                assertEquals(0, removal.getInt("received_bytes"))
+                assertEquals(0, removal.getInt("sent_bytes"))
+                assertTrue(Book.parse(db.listBooks()).none { it.id == book.id })
+                // A new device fetches the active comic, but only the metadata
+                // of the removed novel. Restore it without the original phone.
+                MobileLibrary(File(root, "second").absolutePath).use { other ->
+                    assertEquals(1, JSONObject(other.syncLibrary(server, token)).getInt("downloaded"))
+                    val remote = Book.parse(other.listShelf()).single { it.trashed }
+                    assertTrue(remote.cloudOnly)
+                    assertEquals("渡船手记", remote.title)
+                    other.setTrashed(remote.id, false)
+                    assertEquals(1, JSONObject(other.syncLibrary(server, token)).getInt("downloaded"))
+                    val restored = Book.parse(other.listBooks()).single { it.id == book.id }
+                    assertEquals(1, restored.position.part.toInt())
+                    assertEquals(1, restored.marks)
+                    assertEquals("渡船手记", restored.title)
+                    other.renameBook(book.id, book.title)
+                    assertEquals(0, JSONObject(other.syncLibrary(server, token)).getInt("sent_bytes"))
+                }
                 assertEquals(0, JSONObject(db.syncLibrary(server, token)).getInt("received_bytes"))
+                assertEquals(book.title, Book.parse(db.listBooks()).single { it.id == book.id }.title)
             }
         } finally {
             root.deleteRecursively()

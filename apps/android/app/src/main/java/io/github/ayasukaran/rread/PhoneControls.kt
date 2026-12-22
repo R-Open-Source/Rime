@@ -1,6 +1,13 @@
 package io.github.ayasukaran.rread.shared.ui.reader
 
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -13,6 +20,7 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Dialog
 
 @Composable
 internal fun NativeText(text: String, modifier: Modifier, style: TextStyle, lines: Int) {
@@ -37,3 +45,32 @@ internal fun Command(label: String, selected: Boolean = false, enabled: Boolean 
 }
 
 internal fun Modifier.readableTarget(onClick: () -> Unit) = clickable(role = Role.Button, onClick = onClick)
+
+@OptIn(ExperimentalFoundationApi::class)
+internal fun Modifier.bookTarget(onOpen: () -> Unit, onManage: () -> Unit) =
+    combinedClickable(role = Role.Button, onClick = onOpen, onLongClick = onManage, onLongClickLabel = "管理书籍")
+
+@Composable
+internal fun BookDialog(onDismiss: () -> Unit, content: @Composable () -> Unit) {
+    Dialog(onDismissRequest = onDismiss, content = content)
+}
+
+@Composable
+internal fun NameInput(
+    value: TextFieldValue, onValueChange: (TextFieldValue) -> Unit, submit: () -> Unit
+) {
+    val colors = LocalPalette.current
+    OutlinedTextField(
+        value = value, onValueChange = onValueChange,
+        modifier = Modifier.fillMaxWidth(), singleLine = true,
+        placeholder = { Text("输入书名", color = colors.secondary) },
+        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+        keyboardActions = KeyboardActions(onDone = { submit() }),
+        shape = RoundedCornerShape(12.dp),
+        colors = OutlinedTextFieldDefaults.colors(
+            focusedTextColor = colors.ink, unfocusedTextColor = colors.ink,
+            cursorColor = colors.accent, focusedBorderColor = colors.accent,
+            unfocusedBorderColor = colors.secondary
+        )
+    )
+}

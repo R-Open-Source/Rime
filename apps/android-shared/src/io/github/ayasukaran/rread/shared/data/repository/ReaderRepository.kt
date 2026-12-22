@@ -18,6 +18,8 @@ class Connection(val server: String, val token: String)
 
 interface ReaderRepository : AutoCloseable {
     fun list(): List<Book>
+    fun rename(book: Book, title: String)
+    fun setTrashed(book: Book, trash: Boolean)
     fun importBook(uri: Uri): String
     fun read(book: Book, at: Anchor?, layout: Layout, previous: Reading?): Reading
     fun toggle(reading: Reading): List<Entry>
@@ -30,7 +32,9 @@ interface ReaderRepository : AutoCloseable {
 class RustBooks(private val context: Context) : ReaderRepository {
     private val db = MobileLibrary(File(context.noBackupFilesDir, "library").absolutePath)
     private val resolver = context.contentResolver
-    override fun list() = Book.parse(db.listBooks())
+    override fun list() = Book.parse(db.listShelf())
+    override fun rename(book: Book, title: String) = db.renameBook(book.id, title)
+    override fun setTrashed(book: Book, trash: Boolean) = db.setTrashed(book.id, trash)
     override fun close() = db.close()
 
     private fun stream(uri: Uri) = checkNotNull(resolver.openInputStream(uri)) { "无法打开所选文件" }
@@ -116,6 +120,7 @@ class RustBooks(private val context: Context) : ReaderRepository {
             return "阅读记录已同步"
         }
         val report = JSONObject(db.syncLibrary(connection.server, connection.token))
+        if (report.optInt("shelf_conflicts") > 0) return "书名或删除状态已在其他设备更新，已保留服务器上的修改"
         return if (report.getInt("conflicts") > 0) "有两处进度，请打开书籍选择"
         else "已同步 · 上传 ${report.getInt("uploaded")} 本，下载 ${report.getInt("downloaded")} 本"
     }

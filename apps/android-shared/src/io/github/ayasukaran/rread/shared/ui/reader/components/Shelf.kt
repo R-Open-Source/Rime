@@ -26,7 +26,9 @@ import kotlin.math.roundToInt
 private val covers = listOf(Color(0xFF0C2B45), Color(0xFF752819), Color(0xFF123B37)) // design-style: fixed-figma-color desktop/src/ui/shelf.rs feature
 
 @Composable
-internal fun Shelf(state: ReaderUiState, dispatch: (Event) -> Unit, artwork: suspend (Book) -> Bitmap?) {
+internal fun Shelf(
+    state: ReaderUiState, dispatch: (Event) -> Unit, artwork: suspend (Book) -> Bitmap?, manage: (Book) -> Unit
+) {
     val colors = LocalPalette.current
     val spatial = SpatialWindow.current
     val context = LocalContext.current
@@ -39,7 +41,8 @@ internal fun Shelf(state: ReaderUiState, dispatch: (Event) -> Unit, artwork: sus
         }
     }
     val books = state.shelf
-    val recent = books.firstOrNull { it.started } ?: books.firstOrNull()
+    val trash = state.filter == Filter.Trash
+    val recent = if (trash) null else books.firstOrNull { it.started } ?: books.firstOrNull()
     if (state.books.isEmpty() && !state.busy) {
         EmptyShelf(pictures) { DocumentPicker.start(context, false) }
         return
@@ -57,7 +60,7 @@ internal fun Shelf(state: ReaderUiState, dispatch: (Event) -> Unit, artwork: sus
                 Box(
                     Modifier.fillMaxWidth().height(if (spatial) 192.dp else 166.dp)
                         .clip(RoundedCornerShape(18.dp)).background(base)
-                        .readableTarget { dispatch(Event.Open(recent)) }
+                        .bookTarget({ dispatch(Event.Open(recent)) }, { manage(recent) })
                 ) {
                     pictures.getOrNull(design)?.let {
                         Image(it.asImageBitmap(), contentDescription = null,
@@ -74,6 +77,7 @@ internal fun Shelf(state: ReaderUiState, dispatch: (Event) -> Unit, artwork: sus
                         Label(if (recent.started) "继续阅读  →" else "开始阅读  →",
                             Modifier.padding(top = 14.dp), 15, Color.White, strong = true)
                     }
+                    More(recent, true, Modifier.align(Alignment.TopEnd).padding(6.dp), manage)
                 }
             }
             item(span = { GridItemSpan(maxLineSpan) }) {
@@ -86,8 +90,37 @@ internal fun Shelf(state: ReaderUiState, dispatch: (Event) -> Unit, artwork: sus
                     }
                 }
             }
+            if (trash) {
+                item(span = { GridItemSpan(maxLineSpan) }) {
+                    Label(if (books.isEmpty()) "最近删除为空" else "恢复后，其他设备会在下次同步时重新显示这本书。",
+                        size = 14, color = colors.secondary, lines = 3)
+                }
+                items(books, key = { it.id }, span = { GridItemSpan(maxLineSpan) }) { book ->
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+                        val index = design(book.title)
+                        Box(Modifier.width(if (spatial) 58.dp else 42.dp).aspectRatio(.69f)
+                            .clip(RoundedCornerShape(5.dp)).background(covers[index])) {
+                            pictures.getOrNull(index)?.let {
+                                Image(it.asImageBitmap(), null, Modifier.matchParentSize(), contentScale = ContentScale.Crop)
+                            }
+                        }
+                        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                            Label(book.title, strong = true, lines = 2)
+                            Label(if (book.cloudOnly) "恢复时下载原件" else "${book.format.uppercase()}  ·  ${book.marks} 个书签",
+                                size = 14, color = colors.secondary)
+                        }
+                        Command("恢复", selected = true, enabled = !state.busy) {
+                            dispatch(Event.SetTrashed(book, false))
+                        }
+                    }
+                }
+                return@LazyVerticalGrid
+            }
             if (books.isEmpty()) item(span = { GridItemSpan(maxLineSpan) }) {
-                Label("这个分类里还没有书", color = colors.secondary)
+                val removed = state.books.count { it.trashed }
+                Label(if (removed > 0 && state.filter == Filter.All) "书架已空，可在「最近删除」中恢复书籍。"
+                    else "这个分类里还没有书", color = colors.secondary, lines = 3)
             }
             items(books, key = { it.id }) { book ->
                 val image by produceState<Bitmap?>(null, book.id) { value = artwork(book) }
@@ -97,7 +130,7 @@ internal fun Shelf(state: ReaderUiState, dispatch: (Event) -> Unit, artwork: sus
                     book.started -> "${book.format.uppercase()} · ${(book.fraction * 100).roundToInt()}%"
                     else -> "${book.format.uppercase()} · 未读"
                 }
-                Jacket(book.title, pictures.getOrNull(index), image, index, info) { dispatch(Event.Open(book)) }
+                Jacket(book, pictures.getOrNull(index), image, index, info, manage) { dispatch(Event.Open(book)) }
             }
         }
     }
@@ -141,10 +174,12 @@ private fun design(title: String): Int =
 
 @Composable
 private fun Jacket(
-    title: String, stock: Bitmap?, artwork: Bitmap?, index: Int, info: String, onClick: () -> Unit
+    book: Book, stock: Bitmap?, artwork: Bitmap?, index: Int, info: String,
+    manage: (Book) -> Unit, onClick: () -> Unit
 ) {
     val shape = RoundedCornerShape(3.dp, 9.dp, 9.dp, 3.dp)
-    Column(Modifier.readableTarget(onClick)) {
+    val title = book.title
+    Column(Modifier.bookTarget(onClick) { manage(book) }) {
         Box(Modifier.fillMaxWidth().aspectRatio(.69f).shadow(5.dp, shape).clip(shape).background(covers[index])) {
             (artwork ?: stock)?.let {
                 Image(it.asImageBitmap(), null, Modifier.matchParentSize(), contentScale = ContentScale.Crop)
@@ -152,7 +187,12 @@ private fun Jacket(
             if (artwork == null) Label(title, Modifier.padding(12.dp, 16.dp), 17, Color.White, true, 3, true)
             Box(Modifier.width(5.dp).fillMaxHeight().background(Color.Black.copy(alpha = .14f)))
         }
-        Label(title, Modifier.padding(top = 10.dp), size = 15, strong = true)
-        Label(info, size = 13, color = LocalPalette.current.secondary)
+        Box(Modifier.fillMaxWidth().padding(top = 7.dp)) {
+            Column(Modifier.fillMaxWidth().padding(end = if (SpatialWindow.current) 44.dp else 29.dp)) {
+                Label(title, size = 15, strong = true)
+                Label(info, size = 13, color = LocalPalette.current.secondary)
+            }
+            More(book, false, Modifier.align(Alignment.CenterEnd).offset(x = 6.dp), manage)
+        }
     }
 }

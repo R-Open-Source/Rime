@@ -40,7 +40,7 @@ class ReaderViewModel(private val repo: ReaderRepository) : ViewModel() {
 
     private fun <T> work(task: () -> T, apply: (T) -> Unit) {
         if (current.busy) return
-        mutable.update { it.copy(busy = true, message = "") }
+        mutable.update { it.copy(busy = true, message = "", recentlyRemoved = null) }
         viewModelScope.launch {
             try {
                 val value = withContext(Dispatchers.IO) { task() }
@@ -73,7 +73,24 @@ class ReaderViewModel(private val repo: ReaderRepository) : ViewModel() {
         }
     }
 
+    private fun changeShelf(event: Event.SetTrashed) {
+        val (book, trash) = event
+        work({ repo.setTrashed(book, trash); repo.list() }) { books ->
+            val status = when {
+                trash -> "已移至最近删除"
+                book.cloudOnly -> "已请求恢复，连接原同步服务器后下载"
+                else -> "已恢复到书架"
+            }
+            mutable.update {
+                it.copy(books = books, message = status, recentlyRemoved = if (trash) book else null,
+                    filter = if (!trash && !book.cloudOnly) Filter.All else it.filter)
+            }
+            schedule()
+        }
+    }
+
     private fun open(book: Book, at: Anchor?) {
+        if (book.trashed) return
         val view = layout
         val previous = current.reading
         work({ repo.read(book, at, view, previous) }) { new ->
@@ -105,10 +122,20 @@ class ReaderViewModel(private val repo: ReaderRepository) : ViewModel() {
                     repo.sync(active, book) to repo.list()
                 }
                 mutable.update { state ->
+                    // A local edit may have finished while the network task was reading
+                    // the old shelf. Let the queued sync publish the refreshed list.
+                    if (state.busy || again) return@update state
                     val reading = state.reading?.let { r ->
                         books.firstOrNull { it.id == r.book.id }?.let { r.copy(book = it) } ?: r
                     }
-                    state.copy(books = books, reading = reading, message = if (book == null) message else state.message)
+                    val undo = state.recentlyRemoved?.takeIf { last ->
+                        books.any { it.id == last.id && it.trashed }
+                    }
+                    val restored = state.filter == Filter.Trash && state.books.any { it.cloudOnly } &&
+                        books.none { it.trashed }
+                    state.copy(books = books, reading = reading, recentlyRemoved = undo,
+                        filter = if (restored) Filter.All else state.filter,
+                        message = if (book == null && undo == null) message else state.message)
                 }
             } catch (cancel: CancellationException) {
                 throw cancel
@@ -151,7 +178,7 @@ class ReaderViewModel(private val repo: ReaderRepository) : ViewModel() {
             Event.Disconnect -> if (!current.syncing) {
                 delayed?.cancel()
                 connection = null
-                mutable.update { it.copy(connected = false, message = "") }
+                mutable.update { it.copy(connected = false, message = "", recentlyRemoved = null) }
             }
             is Event.Selected -> if (!event.config) add { repo.importBook(event.uri) }
                 else work({ repo.config(event.uri) }) { config ->
@@ -166,9 +193,14 @@ class ReaderViewModel(private val repo: ReaderRepository) : ViewModel() {
             }
             is Event.ChangeFilter -> mutable.update { it.copy(filter = event.value) }
             is Event.Open -> open(event.book, null)
+            is Event.SetTrashed -> changeShelf(event)
+            is Event.Rename -> work({ repo.rename(event.book, event.title); repo.list() }) { books ->
+                mutable.update { it.copy(books = books, message = "书名已更新") }
+                schedule()
+            }
             is Event.Jump -> if (reading != null) open(reading.book, event.at)
             is Event.Font -> mutable.update { it.copy(font = (it.font + event.delta).coerceIn(15, 36)) }
-            is Event.Notice -> mutable.update { it.copy(message = event.message) }
+            is Event.Notice -> mutable.update { it.copy(message = event.message, recentlyRemoved = null) }
             is Event.Resize -> if (layout != event.layout) {
                 layout = event.layout
                 if (reading != null && !reading.book.comic) {

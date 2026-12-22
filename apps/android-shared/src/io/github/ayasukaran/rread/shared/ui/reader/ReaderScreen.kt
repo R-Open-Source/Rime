@@ -4,6 +4,7 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Brush
@@ -29,6 +30,7 @@ fun ReaderScreen(
     if (!spatial) BackHandler(state.reading != null || state.pendingServer != null) { dispatch(Event.Back) }
     CompositionLocalProvider(LocalPalette provides colors, SpatialWindow provides spatial) {
         val reading = state.reading
+        var managedId by rememberSaveable { mutableStateOf<String?>(null) }
         val surface = if (reading == null) colors.background else colors.paper
         Box(Modifier.fillMaxSize().background(surface)) {
             Box(
@@ -73,7 +75,7 @@ fun ReaderScreen(
                         val server = state.pendingServer.orEmpty()
                         Label("同步到 $server", size = 20, strong = true, lines = 4)
                         Label(
-                            "确认后将上传全部本地原书、书签和进度，并下载服务器上的书籍。连接配置仅在本次使用期间保留。",
+                            "确认后将同步原书、进度和书签。改名、移至最近删除和恢复也会同步到其他设备。连接配置仅在本次使用期间保留。",
                             Modifier.padding(vertical = 18.dp), lines = 8
                         )
                         Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -86,6 +88,9 @@ fun ReaderScreen(
                             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                                 Label(state.message.ifBlank { "已连接同步服务器" },
                                     Modifier.weight(1f), 14, colors.secondary, lines = 3)
+                                state.recentlyRemoved?.let { book ->
+                                    Command("撤销", true, !state.busy) { dispatch(Event.SetTrashed(book, false)) }
+                                }
                                 if (reading == null && state.connected && !state.syncing) {
                                     Command("断开") { dispatch(Event.Disconnect) }
                                 }
@@ -95,11 +100,19 @@ fun ReaderScreen(
                             }
                         }
                         if (reading == null) {
-                            Shelf(state, dispatch, model::artwork)
+                            Shelf(state, dispatch, model::artwork) { if (!state.busy) managedId = it.id }
                         } else {
                             ReadingPane(state, reading, dispatch)
                         }
                     }
+                }
+            }
+            managedId?.let { id ->
+                val book = state.books.firstOrNull { it.id == id && !it.trashed }
+                if (book == null || reading != null || state.pendingServer != null) {
+                    LaunchedEffect(id) { managedId = null }
+                } else {
+                    BookActions(book, { managedId = null }, dispatch)
                 }
             }
         }
