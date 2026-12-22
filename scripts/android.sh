@@ -9,6 +9,6 @@ case "${1:-android}" in
 esac
 ./scripts/mobile-bindings.sh android
 for platform in "${targets[@]}"; do
-    ./apps/psp/gradlew -p "apps/$platform" :app:assembleDebug :app:testDebugUnitTest
+    ./scripts/gradle.sh "$platform" :app:assembleDebug :app:testDebugUnitTest
     printf '%s/apps/%s/app/build/outputs/apk/debug/app-debug.apk\n' "$PWD" "$platform"
 done

@@ -22,6 +22,8 @@ cargo run --locked -p rread --features visual-tests -- --check-appearance target
 
 在 macOS 或 Linux 安装 JDK 17、Android SDK 35、Build Tools 35 和 NDK 29.0.14206865，设置 `ANDROID_HOME`。其他 NDK 路径可设 `ANDROID_NDK_HOME`。当前生成 arm64-v8a 设备包。
 
+如 Android Studio 与 Gradle 需要不同的 Java 版本，指定 `RREAD_GRADLE_JAVA_HOME` 即可只修改本项目的构建进程。在 macOS 上，默认 Java 版本不匹配时，脚本也会自动查找 Homebrew 的 OpenJDK 17。
+
 ~~~sh
 rustup target add aarch64-linux-android
 ./scripts/android.sh android
@@ -42,8 +44,8 @@ pico-cli emulator list
 在只连接专用空白 Android 测试设备的环境中，可用以下命令验证试读、翻页、书签和界面重建。已登录的个人设备不要用于这个测试。可选的网络测试要求设备私有缓存中有单独的 `integration.json`，并预先在专用测试服务导入《末班渡船》和名为 `test` 的漫画。缺少配置时自动跳过。
 
 ~~~sh
-./apps/psp/gradlew -p apps/android :app:connectedDebugAndroidTest
-./apps/psp/gradlew -p apps/psp :app:testDebugUnitTest
+./scripts/gradle.sh android :app:connectedDebugAndroidTest
+./scripts/gradle.sh psp :app:testDebugUnitTest
 ~~~
 
 ## iPhone 和 iPad
