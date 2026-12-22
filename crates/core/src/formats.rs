@@ -115,8 +115,38 @@ fn xml(zip: &mut Archive, name: &str) -> Result<String> {
     let mut s = String::new();
     (&mut f).take(XML_LIMIT + 1).read_to_string(&mut s)?;
     ensure!(s.len() as u64 <= XML_LIMIT, "EPUB 解压超限");
-    Ok(s.replace("&nbsp;", "\u{a0}"))
+    if s.starts_with('\u{feff}') {
+        s.remove(0);
+    }
+    skip_epub_doctype(&mut s)?;
+    if s.contains("&nbsp;") {
+        s = s.replace("&nbsp;", "\u{a0}");
+    }
+    Ok(s)
 }
+
+/// EPUB 3 commonly declares an empty HTML doctype. EPUB 2 also uses PUBLIC
+/// identifiers. Read just the prolog, without resolving or loading any DTD.
+/// The actual XML parser still rejects DTDs and unknown entity references.
+fn skip_epub_doctype(xml: &mut String) -> Result<()> {
+    use quick_xml::{Reader, events::Event};
+    let mut reader = Reader::from_str(xml);
+    loop {
+        let start = reader.buffer_position() as usize;
+        match reader.read_event().context("EPUB 文档头格式错误")? {
+            Event::Decl(_) | Event::Comment(_) | Event::PI(_) => continue,
+            Event::Text(text) if text.iter().all(u8::is_ascii_whitespace) => continue,
+            Event::DocType(decl) => {
+                ensure!(!decl.contains(&b'['), "EPUB 包含不支持的内部 DTD 声明");
+                let end = reader.buffer_position() as usize;
+                xml.replace_range(start..end, "");
+                return Ok(());
+            }
+            _ => return Ok(()),
+        }
+    }
+}
+
 fn parse(s: &str) -> Result<Document<'_>> {
     Ok(Document::parse_with_options(
         s,
@@ -158,10 +188,11 @@ fn epub(mut zip: Archive, mut add: impl FnMut(Part) -> Result<()>) -> Result<()>
         );
         let path = percent_encoding::percent_decode_str(url.path().trim_start_matches('/'))
             .decode_utf8()?;
-        let content = xml(&mut zip, &path)?;
+        let content =
+            xml(&mut zip, &path).with_context(|| format!("EPUB 正文第 {} 节", idx + 1))?;
         total += content.len() as u64;
         ensure!(total <= MAX_SOURCE, "EPUB 解压超限");
-        let x = parse(&content)?;
+        let x = parse(&content).with_context(|| format!("EPUB 正文第 {} 节格式错误", idx + 1))?;
         let Some(body) = x.descendants().find(|n| n.has_tag_name("body")) else {
             continue;
         };

@@ -118,6 +118,77 @@ fn epub_spine_ignores_scripts() -> anyhow::Result<()> {
     );
     Ok(())
 }
+
+fn chapter_fixture(path: &Path, chapter: &str) {
+    archive(
+        path,
+        &[
+            (
+                "META-INF/container.xml",
+                r#"<container><rootfile full-path="book.opf"/></container>"#,
+            ),
+            (
+                "book.opf",
+                r#"<package><manifest><item id="chapter" href="page.xhtml"/></manifest><spine><itemref idref="chapter"/></spine></package>"#,
+            ),
+            ("page.xhtml", chapter),
+        ],
+    );
+}
+
+#[test]
+fn epub_accepts_standard_xhtml_prologs_without_loading_external_dtds() -> anyhow::Result<()> {
+    let tmp = tempfile::tempdir()?;
+    let mut db = Library::open(tmp.path().join("library"))?;
+    let path = tmp.path().join("example.epub");
+    for header in [
+        "<!DOCTYPE html>",
+        "\u{feff}<?xml version=\"1.0\"?>\n<!-- 文档头 -->\n<!DOCTYPE html>\n",
+        "<?xml version=\"1.0\"?><?book test?><!DOCTYPE html PUBLIC\n'-//W3C//DTD XHTML 1.1//EN'\n'https://example.invalid/xhtml11.dtd'>",
+        "<!DOCTYPE html SYSTEM 'missing-local.dtd'>",
+        "<!-- <!DOCTYPE html> -->",
+    ] {
+        chapter_fixture(
+            &path,
+            &format!(
+                "{header}<html xmlns=\"http://www.w3.org/1999/xhtml\"><body><p>海风&nbsp;&amp; 星光</p><p><![CDATA[<!DOCTYPE html>]]></p></body></html>"
+            ),
+        );
+        let b = db.import(&path)?;
+        assert_eq!(b.id, sha_file(&path)?);
+        let page = db.page(&b.id, Location::default(), Layout::default())?;
+        assert_eq!(page.text, "海风\u{a0}& 星光\n<!DOCTYPE html>");
+    }
+    Ok(())
+}
+
+#[test]
+fn epub_rejects_internal_subsets_undeclared_entities_and_malformed_xml() -> anyhow::Result<()> {
+    let tmp = tempfile::tempdir()?;
+    let mut db = Library::open(tmp.path().join("library"))?;
+    let path = tmp.path().join("bad.epub");
+    for chapter in [
+        r#"<!DOCTYPE html [<!ENTITY local "ignored">]><html><body>&local;</body></html>"#,
+        r#"<!DOCTYPE html [<!ENTITY file SYSTEM "file:///missing">]><html><body>&file;</body></html>"#,
+        r#"<!DOCTYPE html><html><body>&unknown;</body></html>"#,
+        r#"<!DOCTYPE html><!DOCTYPE html><html><body>text</body></html>"#,
+        r#"<!DOCTYPE html><html><body><p>unclosed</body></html>"#,
+        r#"<!DOCTYPE html"#,
+    ] {
+        chapter_fixture(&path, chapter);
+        let err = db
+            .import(&path)
+            .expect_err("invalid XML must not be adopted");
+        assert!(format!("{err:#}").contains("EPUB 正文第 1 节"));
+    }
+    assert!(db.books()?.is_empty());
+    assert_eq!(
+        fs::read_dir(tmp.path().join("library/originals"))?.count(),
+        0
+    );
+    Ok(())
+}
+
 #[test]
 fn malformed_books_do_not_create_shelf_entries() -> anyhow::Result<()> {
     let tmp = tempfile::tempdir()?;

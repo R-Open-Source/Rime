@@ -108,7 +108,7 @@ impl Reader {
                 for path in paths {
                     if let Err(e) = lib.import(&path) {
                         errors.push(format!(
-                            "{} · {e:#}",
+                            "{e:#} · {}",
                             path.file_name().unwrap_or_default().to_string_lossy()
                         ));
                     }
