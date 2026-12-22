@@ -239,3 +239,45 @@ pub fn index(file: &Path, format: &str, mut add: impl FnMut(Part) -> Result<()>)
     }
     Ok(())
 }
+
+pub(crate) fn epub_cover(src: &Path) -> Result<Vec<u8>> {
+    let mut zip = ZipArchive::new(File::open(src)?)?;
+    let root = xml(&mut zip, "META-INF/container.xml")?;
+    let container = parse(&root)?;
+    let package = container
+        .descendants()
+        .find(|n| n.has_tag_name("rootfile"))
+        .and_then(|n| n.attribute("full-path"))
+        .context("未找到书目")?;
+    let pkg = xml(&mut zip, package)?;
+    let doc = parse(&pkg)?;
+    let id = doc
+        .descendants()
+        .find(|n| n.has_tag_name("meta") && n.attribute("name") == Some("cover"))
+        .and_then(|n| n.attribute("content"));
+    let href = doc
+        .descendants()
+        .find(|n| {
+            n.has_tag_name("item")
+                && (n
+                    .attribute("properties")
+                    .unwrap_or_default()
+                    .split_whitespace()
+                    .any(|v| v == "cover-image")
+                    || id.is_some() && id == n.attribute("id"))
+        })
+        .and_then(|n| n.attribute("href"))
+        .context("未找到封面")?;
+    let url = url::Url::parse("https://book.invalid/")?
+        .join(package)?
+        .join(href)?;
+    ensure!(url.host_str() == Some("book.invalid"), "封面必须是本地资源");
+    let name =
+        percent_encoding::percent_decode_str(url.path().trim_start_matches('/')).decode_utf8()?;
+    let f = zip.by_name(&name)?;
+    ensure!(f.size() <= MAX_IMAGE, "封面过大");
+    let mut data = vec![];
+    f.take(MAX_IMAGE + 1).read_to_end(&mut data)?;
+    ensure!(data.len() as u64 <= MAX_IMAGE, "封面解压超限");
+    Ok(data)
+}

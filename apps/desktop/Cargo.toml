@@ -14,3 +14,4 @@ directories = "6"
 image = {version="0.25", default-features = false, features=["jpeg","png","webp"]}
 tempfile = "3"
 serde_json.workspace = true
+unicode-segmentation = "1"

@@ -28,6 +28,8 @@ pub struct Book {
     pub position: Location,
     pub revision: i64,
     pub dirty: bool,
+    pub mark_count: u32,
+    pub section: String,
     pub conflict: Option<Location>,
 }
 impl Book {
@@ -46,7 +48,9 @@ pub struct Library {
     db: Connection,
     root: PathBuf,
 }
-const FIELDS: &str = "id,title,format,bytes,parts,part,off,revision,dirty,remote_part,remote_off";
+const FIELDS: &str = "id,title,format,bytes,parts,part,off,revision,dirty,remote_part,remote_off,
+ (SELECT count(*) FROM marks WHERE book=books.id AND NOT deleted),
+ (SELECT label FROM sections WHERE book=books.id AND n=books.part)";
 fn read_book(r: &rusqlite::Row<'_>) -> rusqlite::Result<Book> {
     let other: Option<u32> = r.get(9)?;
     Ok(Book {
@@ -61,6 +65,8 @@ fn read_book(r: &rusqlite::Row<'_>) -> rusqlite::Result<Book> {
         },
         revision: r.get(7)?,
         dirty: r.get(8)?,
+        mark_count: r.get(11)?,
+        section: r.get(12)?,
         conflict: other.map(|part| Location {
             part,
             offset: r.get(10).unwrap_or(0),
@@ -96,6 +102,16 @@ impl Library {
             [id],
             read_book,
         )?)
+    }
+    pub fn cover(&self, b: &Book) -> Result<Option<Vec<u8>>> {
+        if b.comic() {
+            let page = self.page(&b.id, Location::default(), Layout::default())?;
+            return Ok(Some(fs::read(page.image.context("没有漫画封面")?)?));
+        }
+        if b.format == "epub" {
+            return Ok(formats::epub_cover(&self.original(&b.id)?).ok());
+        }
+        Ok(None)
     }
     pub fn original(&self, id: &str) -> Result<PathBuf> {
         ensure!(

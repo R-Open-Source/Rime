@@ -4839,6 +4839,7 @@ dependencies = [
  "rread-core",
  "serde_json",
  "tempfile",
+ "unicode-segmentation",
 ]
 
 [[package]]

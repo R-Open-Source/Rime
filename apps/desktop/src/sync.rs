@@ -123,10 +123,10 @@ impl Reader {
                 match result {
                     Err(e) => s.sync.status = format!("待同步 · {e}"),
                     Ok((report, books)) => {
-                        if let Some(reader) = &mut s.reading {
-                            if let Some(b) = books.iter().find(|b| b.id == reader.book.id) {
-                                reader.book.conflict = b.conflict;
-                            }
+                        if let Some(reader) = &mut s.reading
+                            && let Some(b) = books.iter().find(|b| b.id == reader.book.id)
+                        {
+                            reader.book.conflict = b.conflict;
                         }
                         s.books = books;
                         s.sync.status = match report {
