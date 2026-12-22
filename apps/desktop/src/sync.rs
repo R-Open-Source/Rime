@@ -12,6 +12,19 @@ pub(super) struct Connection {
     since: Option<std::time::Instant>,
 }
 impl Connection {
+    pub fn can_disconnect(&self) -> bool {
+        self.config.is_some() && !self.active
+    }
+    pub fn disconnect(&mut self) {
+        if self.can_disconnect() {
+            self.generation += 1;
+            self.config = None;
+            self.pending = None;
+            self.status.clear();
+            self.since = None;
+            self.queued = false;
+        }
+    }
     pub fn new() -> Self {
         let config = std::env::var("RREAD_SERVER")
             .ok()

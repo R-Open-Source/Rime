@@ -165,7 +165,7 @@ impl Render for Reader {
         for image in self.stale.drain(..) {
             let _ = w.drop_image(image);
         }
-        let p = if self.night { NIGHT } else { DAY };
+        let p = if self.appearance.night { NIGHT } else { DAY };
         let layout = self.layout(w);
         if let Some(r) = self.reading.as_ref()
             && !self.busy
@@ -213,7 +213,7 @@ impl Render for Reader {
                     s.search.key(key, cmd, cx);
                     return;
                 }
-                let rtl = s.rtl && s.reading.as_ref().is_some_and(|r| r.book.comic());
+                let rtl = s.appearance.rtl && s.reading.as_ref().is_some_and(|r| r.book.comic());
                 let action = match key {
                     "f" if cmd && s.reading.is_none() => Action::Search,
                     "o" if cmd => Action::Pick,

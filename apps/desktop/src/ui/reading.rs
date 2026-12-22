@@ -8,7 +8,11 @@ impl Reader {
         if comic {
             actions = actions
                 .child(btn(
-                    if self.fit_width { "适页" } else { "适宽" },
+                    if self.appearance.fit_width {
+                        "适页"
+                    } else {
+                        "适宽"
+                    },
                     "expand",
                     Action::Fit,
                     false,
@@ -16,10 +20,14 @@ impl Reader {
                     cx,
                 ))
                 .child(btn(
-                    if self.rtl { "右翻" } else { "左翻" },
+                    if self.appearance.rtl {
+                        "右翻"
+                    } else {
+                        "左翻"
+                    },
                     "swap",
                     Action::Flip,
-                    self.rtl,
+                    self.appearance.rtl,
                     p,
                     cx,
                 ));
@@ -32,18 +40,20 @@ impl Reader {
                         .bg(rgb(p.field))
                         .px(px(2.))
                         .child(btn("A−", "", Action::Size(-2), false, p, cx))
-                        .child(label(self.font.to_string(), 12., p.faint))
+                        .child(label(self.appearance.font.to_string(), 12., p.faint))
                         .child(btn("A＋", "", Action::Size(2), false, p, cx)),
                 )
                 .child(tool("lines", Action::Spacing, false, p, cx));
         }
-        actions = actions.child(theme(self.night, p, cx)).child(tool(
-            if marked { "marked" } else { "bookmark" },
-            Action::Mark,
-            marked,
-            p,
-            cx,
-        ));
+        actions = actions
+            .child(theme(self.appearance.night, p, cx))
+            .child(tool(
+                if marked { "marked" } else { "bookmark" },
+                Action::Mark,
+                marked,
+                p,
+                cx,
+            ));
         let mut view = col()
             .size_full()
             .relative()
@@ -160,7 +170,7 @@ impl Reader {
             .px(px(42.))
             .pt(px(16.));
         if let Some(image) = r.image.as_ref() {
-            canvas = if self.fit_width {
+            canvas = if self.appearance.fit_width {
                 let size = image.size(0);
                 let ratio = (size.height.0 as f32) / (size.width.0.max(1) as f32);
                 canvas.child(
@@ -206,7 +216,7 @@ impl Reader {
                 .overflow_y_scroll()
                 .when(cfg!(target_os = "macos"), |d| d.font_family("Songti SC"));
             let heading = if head {
-                title(name.to_string(), self.font as f32 + 5., p.ink)
+                title(name.to_string(), self.appearance.font as f32 + 5., p.ink)
                     .mb(px(16.))
                     .mt_2()
             } else {
@@ -214,14 +224,14 @@ impl Reader {
             };
             body = body.child(heading).child(
                 div()
-                    .text_size(px(self.font as f32))
-                    .line_height(px(self.font as f32 * self.spacing))
+                    .text_size(px(self.appearance.font as f32))
+                    .line_height(px(self.appearance.font as f32 * self.appearance.spacing))
                     .child(text.to_owned()),
             );
             canvas = canvas.child(body);
         }
         pages = pages.child(canvas);
-        let reversed = comic && self.rtl;
+        let reversed = comic && self.appearance.rtl;
         let left = if reversed { r.page.next } else { r.page.prev };
         let right = if reversed { r.page.prev } else { r.page.next };
         let mut pager = row()

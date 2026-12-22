@@ -7,10 +7,13 @@ use std::{
     sync::Arc,
 };
 
+mod appearance;
 mod art;
 mod search;
 mod sync;
 mod ui;
+#[cfg(feature = "visual-tests")]
+mod visual;
 
 struct Reading {
     book: Book,
@@ -45,8 +48,8 @@ enum Action {
     Reverse,
     Fit,
     Flip,
-
     Sync,
+    Disconnect,
     Accept,
     Cancel,
 }
@@ -54,13 +57,8 @@ enum Action {
 struct Reader {
     search: search::Search,
     art: art::Art,
-    sidebar: bool,
-    list: bool,
+    appearance: appearance::Appearance,
     shelf_page: usize,
-    spacing: f32,
-    reverse: bool,
-    fit_width: bool,
-    rtl: bool,
     sync: sync::Connection,
     root: PathBuf,
     focus: FocusHandle,
@@ -69,8 +67,6 @@ struct Reader {
     busy: bool,
     panel: bool,
     filter: u8,
-    night: bool,
-    font: i32,
     notice: String,
     stale: Vec<Arc<RenderImage>>,
 }
@@ -86,13 +82,8 @@ impl Reader {
         let mut r = Self {
             search: Default::default(),
             art: Default::default(),
-            sidebar: true,
-            list: false,
+            appearance: appearance::Appearance::load(&root),
             shelf_page: 0,
-            spacing: 1.85,
-            reverse: false,
-            fit_width: false,
-            rtl: false,
             sync: sync::Connection::new(),
             root,
             focus,
@@ -101,8 +92,6 @@ impl Reader {
             busy: false,
             panel: false,
             filter: 0,
-            night: false,
-            font: 21,
             notice: String::new(),
             stale: vec![],
         };
@@ -180,9 +169,10 @@ impl Reader {
         let width =
             (f32::from(sz.width) - 116. - if self.panel { 240. } else { 0. }).clamp(120., 780.);
         Layout {
-            columns: (width / (self.font as f32 * 0.56)).floor() as usize,
-            rows: ((f32::from(sz.height) - 242.) / (self.font as f32 * self.spacing)).max(2.)
-                as usize,
+            columns: (width / (self.appearance.font as f32 * 0.56)).floor() as usize,
+            rows: ((f32::from(sz.height) - 242.)
+                / (self.appearance.font as f32 * self.appearance.spacing))
+                .max(2.) as usize,
         }
     }
     fn load(&mut self, id: String, at: Option<Location>, window: &Window, cx: &mut Context<Self>) {
@@ -235,8 +225,10 @@ impl Reader {
         if matches!(action, Action::Mark) {
             self.schedule(cx);
         }
+        let previous = self.appearance;
         match action {
             Action::Sync => self.connect(cx),
+            Action::Disconnect => self.sync.disconnect(),
             Action::Cancel => self.sync.pending = None,
             Action::Accept => {
                 self.sync.config = self.sync.pending.take();
@@ -249,14 +241,14 @@ impl Reader {
                 self.shelf_page = 0;
                 self.search = Default::default();
             }
-            Action::Sidebar => self.sidebar = !self.sidebar,
+            Action::Sidebar => self.appearance.sidebar = !self.appearance.sidebar,
             Action::Search => {
                 self.search.editing = true;
                 window.focus(&self.focus, cx);
             }
             Action::Clear => self.search = Default::default(),
             Action::Reverse => {
-                self.reverse = !self.reverse;
+                self.appearance.reverse = !self.appearance.reverse;
                 self.shelf_page = 0;
             }
             Action::Dismiss => {
@@ -264,17 +256,17 @@ impl Reader {
                 self.sync.status.clear();
             }
             Action::Spacing => {
-                self.spacing = if self.spacing > 1.9 {
+                self.appearance.spacing = if self.appearance.spacing > 1.9 {
                     1.5
-                } else if self.spacing < 1.7 {
+                } else if self.appearance.spacing < 1.7 {
                     1.85
                 } else {
                     2.1
                 }
             }
-            Action::Fit => self.fit_width = !self.fit_width,
-            Action::Flip => self.rtl = !self.rtl,
-            Action::List(on) => self.list = on,
+            Action::Fit => self.appearance.fit_width = !self.appearance.fit_width,
+            Action::Flip => self.appearance.rtl = !self.appearance.rtl,
+            Action::List(on) => self.appearance.list = on,
             Action::ShelfPage(n) => self.shelf_page = n,
             Action::Pick => {
                 let choice = cx.prompt_for_paths(PathPromptOptions {
@@ -317,8 +309,10 @@ impl Reader {
                     },
                 );
             }
-            Action::Night => self.night = !self.night,
-            Action::Size(delta) => self.font = (self.font + delta).clamp(15, 35),
+            Action::Night => self.appearance.night = !self.appearance.night,
+            Action::Size(delta) => {
+                self.appearance.font = (self.appearance.font + delta).clamp(15, 35)
+            }
             Action::Panel => self.panel = !self.panel,
             a => {
                 let Some(r) = &self.reading else {
@@ -375,6 +369,11 @@ impl Reader {
                 }
             }
         }
+        if self.appearance != previous
+            && let Err(error) = self.appearance.save(&self.root)
+        {
+            self.notice = format!("未能保存外观设置 · {error}");
+        }
         cx.notify();
     }
 }
@@ -401,6 +400,10 @@ fn decode(path: &Path, width: u32) -> Result<Arc<RenderImage>> {
 }
 
 fn main() -> Result<()> {
+    #[cfg(feature = "visual-tests")]
+    if std::env::args_os().nth(1).as_deref() == Some(std::ffi::OsStr::new("--check-appearance")) {
+        return visual::run(std::env::args_os().nth(2).map(PathBuf::from));
+    }
     let root = std::env::var_os("RREAD_HOME")
         .map(PathBuf::from)
         .or_else(|| {

@@ -224,6 +224,8 @@ impl Reader {
             "重试同步"
         } else if self.sync.status.starts_with("正在") {
             "正在同步…"
+        } else if self.sync.status.starts_with("已同步") {
+            "已同步"
         } else {
             "同步书库"
         };
@@ -248,7 +250,16 @@ impl Reader {
                         ))
                         .child(label(status, 13., p.muted)),
                 )
-                .child(theme(self.night, p, cx)),
+                .when(self.sync.can_disconnect(), |row| {
+                    row.child(
+                        afford("disconnect", Action::Disconnect, cx)
+                            .p_2()
+                            .rounded(px(8.))
+                            .hover(move |s| s.bg(rgb(p.hover)))
+                            .child(label("断开", 12., p.muted)),
+                    )
+                })
+                .child(theme(self.appearance.night, p, cx)),
         )
     }
 }
@@ -269,7 +280,7 @@ impl Reader {
             .flex_none()
             .px(px(30.))
             .gap(px(9.));
-        if !self.sidebar {
+        if !self.appearance.sidebar {
             bar = bar
                 .pl(px(MAC + 14.))
                 .child(tool("panel", Action::Sidebar, false, p, cx));
@@ -338,10 +349,14 @@ impl Reader {
             );
         }
         bar = bar.child(title(group, 20., p.ink).flex_none()).child(gap());
-        if !self.sidebar && width > 810. {
-            bar =
-                bar.child(theme(self.night, p, cx))
-                    .child(tool("sync", Action::Sync, false, p, cx));
+        if !self.appearance.sidebar && width > 810. {
+            bar = bar.child(theme(self.appearance.night, p, cx)).child(tool(
+                "sync",
+                Action::Sync,
+                false,
+                p,
+                cx,
+            ));
         }
         bar.child(search)
             .child(btn("导入", "add", Action::Pick, true, p, cx))
@@ -601,7 +616,7 @@ impl Reader {
             .child(glyph("right", 16., p.faint))
     }
     pub(super) fn shelf(&mut self, frame: f32, p: Palette, cx: &mut Context<Self>) -> Div {
-        let width = frame - if self.sidebar { SIDE } else { 0. };
+        let width = frame - if self.appearance.sidebar { SIDE } else { 0. };
         let usable = width - 60.;
         let columns = ((usable + 26.) / 165.).floor().clamp(2., 9.) as usize;
         let q = self.search.value.trim().to_lowercase();
@@ -612,10 +627,14 @@ impl Reader {
             .filter(|(_, b)| in_group(self.filter, b) && b.title.to_lowercase().contains(&q))
             .map(|(i, _)| i)
             .collect::<Vec<_>>();
-        if self.reverse {
+        if self.appearance.reverse {
             items.reverse();
         }
-        let limit = if self.list { 24 } else { columns * 4 };
+        let limit = if self.appearance.list {
+            24
+        } else {
+            columns * 4
+        };
         let total = items.len();
         let max_page = total.saturating_sub(1) / limit;
         self.shelf_page = self.shelf_page.min(max_page);
@@ -682,7 +701,7 @@ impl Reader {
             }
             let mut modes = row().p(px(3.)).rounded(px(9.)).bg(rgb(p.field)).gap(px(2.));
             for (key, mode) in [("grid", false), ("list", true)] {
-                let active = mode == self.list;
+                let active = mode == self.appearance.list;
                 modes = modes.child(
                     afford(key, Action::List(mode), cx)
                         .w(px(33.))
@@ -720,7 +739,7 @@ impl Reader {
                                     .p_1()
                                     .gap_1()
                                     .child(label(
-                                        if self.reverse {
+                                        if self.appearance.reverse {
                                             "最早阅读"
                                         } else {
                                             "最近阅读"
@@ -747,7 +766,7 @@ impl Reader {
                     .mt_10(),
                 );
             }
-            if self.list {
+            if self.appearance.list {
                 for &i in items {
                     body = body.child(self.list_item(&self.books[i], i, p, cx));
                 }
@@ -778,7 +797,7 @@ impl Reader {
         }
         row()
             .size_full()
-            .when(self.sidebar, |d| d.child(self.nav(p, cx)))
+            .when(self.appearance.sidebar, |d| d.child(self.nav(p, cx)))
             .child(main)
     }
 }
