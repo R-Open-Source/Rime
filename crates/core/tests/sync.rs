@@ -122,13 +122,29 @@ fn two_devices() -> anyhow::Result<()> {
     drop(response);
     let mut a = Library::open(root.path().join("a"))?;
     let latest = Location { part: 2, offset: 2 };
-    a.save(id, latest)?;
+    a.record_position(id, latest, 0.19, true)?;
+    a.toggle_mark(id, latest, "滚动位置")?;
     let recovery = a.sync(&cfg)?;
     assert_eq!((recovery.sent_bytes, recovery.conflicts), (0, 0));
     assert_eq!(a.book(id)?.revision, 5);
     assert!(!a.book(id)?.dirty);
-    b.sync(&cfg)?;
+    let refreshed = b.sync(&cfg)?;
+    assert_eq!((refreshed.sent_bytes, refreshed.received_bytes), (0, 0));
     assert_eq!(b.book(id)?.position, latest);
+    assert_eq!(b.marks(id)?[0].position, latest);
+    // Displaying the synced anchor on a narrower screen must not publish
+    // the local page boundary as a new remote reading position.
+    let narrow = b.page(
+        id,
+        latest,
+        rread_core::Layout {
+            columns: 14,
+            rows: 6,
+        },
+    )?;
+    b.displayed(id, latest, &narrow, false)?;
+    assert_eq!(b.book(id)?.position, latest);
+    assert!(!b.book(id)?.dirty);
     assert_eq!(b.book(id)?.revision, 5);
     let comic = root.path().join("三帧.cbz");
     let mut zip = zip::ZipWriter::new(fs::File::create(&comic)?);

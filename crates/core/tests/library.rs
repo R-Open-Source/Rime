@@ -288,3 +288,59 @@ fn continuous_reader_only_persists_visible_utf16_offsets() -> anyhow::Result<()>
     assert!(reopened.dirty);
     Ok(())
 }
+#[test]
+fn epub_outline_collapses_front_matter_and_keeps_original_section_keys() -> anyhow::Result<()> {
+    let tmp = tempfile::tempdir()?;
+    let path = tmp.path().join("夜航.epub");
+    let chapter = format!(
+        "<!DOCTYPE html><html><body><h1>第1章 河岸</h1>{}</body></html>",
+        "<p>灯光照亮了小路🌙。</p>".repeat(2200)
+    );
+    archive(
+        &path,
+        &[
+            (
+                "META-INF/container.xml",
+                r#"<container><rootfile full-path="test.opf"/></container>"#,
+            ),
+            (
+                "test.opf",
+                r#"<package><manifest><item id="t" href="title.xhtml"/><item id="n" href="toc.xhtml"/><item id="a" href="first.xhtml"/><item id="b" href="last.xhtml"/></manifest><spine><itemref idref="t"/><itemref idref="n"/><itemref idref="a"/><itemref idref="b"/></spine></package>"#,
+            ),
+            ("title.xhtml", "<html><body><h1>夜航</h1></body></html>"),
+            (
+                "toc.xhtml",
+                "<html><body><h1>目录</h1><p>河岸</p><p>海边</p></body></html>",
+            ),
+            ("first.xhtml", &chapter),
+            (
+                "last.xhtml",
+                "<html><body><h1>第2章 海边</h1><p>风停了。</p></body></html>",
+            ),
+        ],
+    );
+    let mut db = Library::open(tmp.path().join("reader"))?;
+    let book = db.import(path)?;
+    let nav = db.outline(&book)?;
+    assert!(book.parts > 4);
+    assert_eq!(nav.front, 2);
+    assert_eq!(nav.items.len(), 4);
+    assert_eq!(nav.name(0), "书名页");
+    assert_eq!(nav.name(1), "书内目录");
+    assert_eq!(nav.open_at(&book, None), Location { part: 2, offset: 0 });
+    assert_eq!(
+        nav.open_at(&book, Some(Location::default())),
+        Location::default()
+    );
+    assert_eq!(nav.index(3), 2);
+    assert_eq!(nav.items[3].0, book.parts - 1);
+    let continuation = Location { part: 3, offset: 9 };
+    db.record_position(&book.id, continuation, 0.61, true)?;
+    db.toggle_mark(&book.id, continuation, "路灯")?;
+    assert_eq!(nav.open_at(&db.book(&book.id)?, None), continuation);
+    assert_eq!(db.marks(&book.id)?[0].position, continuation);
+    db.record_position(&book.id, Location::default(), 0., true)?;
+    assert_eq!(nav.open_at(&db.book(&book.id)?, None), Location::default());
+    assert_eq!(db.contents(&book.id)?.len(), book.parts as usize);
+    Ok(())
+}
