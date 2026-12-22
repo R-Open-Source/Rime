@@ -20,7 +20,7 @@ xcodebuild -quiet -project apps/ios/rRead.xcodeproj -scheme rRead \
     "${args[@]}" archive
 app="$archive/Products/Applications/rRead.app"
 plutil -lint "$app/Info.plist" "$app/PrivacyInfo.xcprivacy"
-xcrun lipo -verify_arch arm64 "$app/rRead"
+xcrun lipo "$app/rRead" -verify_arch arm64
 python3 scripts/ios-check.py archive "$app"
 if [[ -n "${RREAD_SIGNING_TEAM:-}" ]]; then
     codesign --verify --deep --strict "$app"

@@ -16,6 +16,7 @@ jobs:
           xcode=$(ls -d /Applications/Xcode_26*.app | sort -V | tail -1)
           if [[ -n "$xcode" ]]; then echo "DEVELOPER_DIR=$xcode/Contents/Developer" >> "$GITHUB_ENV"; fi
       - name: Build the shared library for ARM64 simulator and device
+        id: bridge
         run: |
           xcodebuild -version
           xcrun simctl list devices available
@@ -24,12 +25,12 @@ jobs:
           rustup target add aarch64-apple-ios aarch64-apple-ios-sim
           ./scripts/ios.sh
       - name: Archive the device app and check resources without signing
-        id: archive
         run: ./scripts/ios-archive.sh "$RUNNER_TEMP/rRead.xcarchive"
       - name: Verify reading, restart and upgrade on iPhone
+        if: ${{ !cancelled() && steps.bridge.outcome == 'success' }}
         run: ./scripts/ios-simulator.sh iphone
       - name: Verify reading, restart and upgrade on iPad
-        if: ${{ !cancelled() && steps.archive.outcome == 'success' }}
+        if: ${{ !cancelled() && steps.bridge.outcome == 'success' }}
         run: ./scripts/ios-simulator.sh ipad
       - name: Keep only the six screenshots of test documents
         uses: actions/upload-artifact@v4

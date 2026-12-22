@@ -38,7 +38,10 @@ def library(container):
     root = container / "Library" / "Application Support" / "rRead"
     db = root / "library.sqlite3"
     check(db.is_file(), "Cannot locate the UI test library")
-    with sqlite3.connect(db.as_uri() + "?mode=ro", uri=True) as connection:
+    # A closed library may retain WAL mode after its final checkpoint. Apple's
+    # read-only SQLite cannot create missing shared-memory files in that case.
+    mode = "?mode=ro" if db.with_name(db.name + "-wal").exists() else "?mode=ro&immutable=1"
+    with sqlite3.connect(db.as_uri() + mode, uri=True) as connection:
         check(connection.execute("PRAGMA quick_check").fetchone() == ("ok",), "Library is corrupt")
         books = connection.execute("SELECT id,part,off FROM books ORDER BY id").fetchall()
         marks = connection.execute("SELECT book,part,off FROM marks WHERE deleted=0 ORDER BY book").fetchall()
