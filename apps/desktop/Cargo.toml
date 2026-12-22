@@ -1,0 +1,16 @@
+[package]
+name = "rread"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+
+[dependencies]
+anyhow.workspace = true
+rread-core.workspace = true
+gpui = "0.3.0"
+gpui_platform = {version = "0.3.0", features = ["font-kit", "runtime_shaders", "wayland", "x11"]}
+directories = "6"
+image = {version="0.25", default-features = false, features=["jpeg","png","webp"]}
+tempfile = "3"
+serde_json.workspace = true

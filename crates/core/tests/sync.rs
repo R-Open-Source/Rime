@@ -1,0 +1,104 @@
+//! Run against a disposable, initially empty server. This test uploads only a generated book.
+use rread_core::{Library, Location, SyncConfig, sha_file};
+use rread_protocol::{BLOCK, Catalog, Meta, Upload, digest, encode};
+use std::{env, fs, io::Write};
+
+#[test]
+#[ignore = "requires an empty disposable rRead server"]
+fn two_devices() -> anyhow::Result<()> {
+    let cfg = SyncConfig {
+        server: env::var("RREAD_TEST_SERVER")?,
+        token: env::var("RREAD_TEST_TOKEN")?,
+    };
+    let root = tempfile::tempdir()?;
+    let name = root.path().join("读完以后.txt");
+    let text = "第一章 开端\n这里有一棵老树。\n第二章 海边\n月亮在天边。\n第三章 夜航\n".to_owned()
+        + &"雨落下的时候，钟声刚刚响起。\n".repeat(65536);
+    fs::write(&name, &text)?;
+    let mut a = Library::open(root.path().join("a"))?;
+    let mut b = Library::open(root.path().join("b"))?;
+    let book = a.import(&name)?;
+    let id = &book.id;
+    let pos = |part| Location { part, offset: 0 };
+    let url = format!("{}/v1/books", cfg.server);
+    let token = format!("Bearer {}", cfg.token);
+    let catalog: Catalog = ureq::get(&url)
+        .header("authorization", &token)
+        .call()?
+        .body_mut()
+        .read_json()?;
+    assert!(catalog.items.is_empty(), "use a disposable empty library");
+    let meta = Meta {
+        id: id.clone(),
+        title: book.title.clone(),
+        format: book.format.clone(),
+        bytes: book.bytes,
+        parts: book.parts,
+    };
+    let register = || -> anyhow::Result<Upload> {
+        Ok(ureq::post(&url)
+            .header("authorization", &token)
+            .send_json(&meta)?
+            .body_mut()
+            .read_json()?)
+    };
+    assert_eq!(register()?.offset, 0);
+    let raw = &text.as_bytes()[..BLOCK];
+    let (codec, wire) = encode(raw, true)?;
+    let put = |checksum: &str| {
+        ureq::put(format!("{url}/{id}/blocks/0"))
+            .header("authorization", &token)
+            .header("x-codec", codec)
+            .header("x-sha256", checksum)
+            .send(&wire)
+    };
+    assert!(put("bad").is_err());
+    assert_eq!(register()?.offset, 0);
+    put(&digest(raw))?;
+    assert_eq!(register()?.offset, BLOCK as u64);
+    a.save(id, pos(1))?;
+    a.toggle_mark(id, pos(1), "海边")?;
+    let sent = a.sync(&cfg)?;
+    assert!(sent.sent_bytes > 0 && sent.sent_bytes < book.bytes / 4 && sent.uploaded == 1);
+    assert_eq!(a.sync(&cfg)?.sent_bytes, 0);
+    // One verified block was written before the second device lost connectivity.
+    let mut partial = fs::File::create(root.path().join("b/incoming").join(format!("{id}.part")))?;
+    partial.write_all(raw)?;
+    partial.write_all(b"partial")?;
+    drop(partial);
+    let got = b.sync(&cfg)?;
+    assert_eq!(got.received_bytes, sent.sent_bytes);
+    assert_eq!(got.downloaded, 1);
+    assert_eq!(sha_file(&b.original(id)?)?, *id);
+    assert_eq!(b.book(id)?.position, pos(1));
+    assert_eq!(b.marks(id)?[0].label, "海边");
+    b.save(id, pos(0))?;
+    a.save(id, pos(2))?;
+    a.toggle_mark(id, pos(1), "")?;
+    a.sync(&cfg)?;
+    assert_eq!(b.sync(&cfg)?.conflicts, 1);
+    assert_eq!(b.book(id)?.conflict, Some(pos(2)));
+    assert_eq!(b.book(id)?.position, pos(0));
+    assert!(b.marks(id)?.is_empty());
+    drop(b);
+    let mut b = Library::open(root.path().join("b"))?;
+    assert_eq!(b.book(id)?.conflict, Some(pos(2)));
+    b.resolve(id, true)?;
+    b.sync(&cfg)?;
+    a.sync(&cfg)?;
+    assert_eq!(a.book(id)?.position, pos(0));
+    assert_eq!(a.book(id)?.revision, 3);
+    assert_eq!(b.sync(&cfg)?.received_bytes, 0);
+    assert!(
+        a.sync(&SyncConfig {
+            server: cfg.server,
+            token: "x".repeat(40)
+        })
+        .is_err()
+    );
+    println!(
+        "Verified {} bytes, resumed after {BLOCK}, sent {} bytes, restored rev 3",
+        book.bytes, sent.sent_bytes
+    );
+    Ok(())
+}

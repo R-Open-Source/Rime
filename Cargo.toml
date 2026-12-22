@@ -1,0 +1,26 @@
+[workspace]
+resolver = "3"
+members = ["crates/protocol", "crates/core", "crates/bridge", "apps/desktop", "server"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+license = "AGPL-3.0-only"
+authors = ["AyasukaRan"]
+
+[workspace.dependencies]
+anyhow = "1"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha2 = "0.10"
+uuid = {version = "1", features = ["v4"]}
+zstd = {version = "0.13", default-features = false}
+rread-core = {path = "crates/core"}
+rread-protocol = {path = "crates/protocol"}
+
+[profile.dev]
+debug = 0
+
+[profile.release]
+strip = true
+lto = "thin"

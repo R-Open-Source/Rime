@@ -1,0 +1,138 @@
+//! Wire types and the bounded block codec shared by the server and clients.
+use anyhow::{Result, bail, ensure};
+use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
+use std::io::Read;
+
+pub const BLOCK: usize = 1 << 20;
+pub const MAX_BOOK: u64 = 16 << 30;
+pub const PAGE_SIZE: i64 = 50;
+#[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, PartialEq, Eq)]
+pub struct Location {
+    pub part: u32,
+    pub offset: u32,
+}
+#[derive(Clone, Serialize, Deserialize, Debug, PartialEq, Eq)]
+pub struct Meta {
+    pub id: String,
+    pub title: String,
+    pub format: String,
+    pub bytes: u64,
+    pub parts: u32,
+}
+pub fn valid_id(s: &str) -> bool {
+    s.len() == 64
+        && s.bytes()
+            .all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase())
+}
+impl Meta {
+    pub fn valid(&self) -> bool {
+        valid_id(&self.id)
+            && (1..=MAX_BOOK).contains(&self.bytes)
+            && (1..=200_000).contains(&self.parts)
+            && !self.title.trim().is_empty()
+            && self.title.len() <= 1024
+            && matches!(self.format.as_str(), "txt" | "epub" | "cbz" | "zip")
+    }
+    pub fn block_len(&self, n: u64) -> Option<usize> {
+        let start = n.checked_mul(BLOCK as u64)?;
+        if start >= self.bytes {
+            return None;
+        }
+        Some((self.bytes - start).min(BLOCK as u64) as usize)
+    }
+}
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq)]
+pub struct Progress {
+    pub device: String,
+    pub seq: i64,
+    pub op: String,
+    pub base: i64,
+    pub position: Location,
+}
+#[derive(Serialize, Deserialize, Debug, Clone, Default, PartialEq, Eq)]
+pub struct Head {
+    pub revision: i64,
+    pub position: Location,
+}
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq)]
+pub struct Reply {
+    pub head: Head,
+    pub conflict: bool,
+}
+#[derive(Serialize, Deserialize, Debug, Clone)]
+pub struct Mark {
+    pub id: String,
+    pub position: Location,
+    pub label: String,
+    pub deleted: bool,
+}
+#[derive(Serialize, Deserialize, Debug)]
+pub struct Item {
+    pub meta: Meta,
+    pub head: Head,
+    pub ready: bool,
+    pub cursor: i64,
+}
+#[derive(Serialize, Deserialize, Debug)]
+pub struct Catalog {
+    pub server: String,
+    pub items: Vec<Item>,
+}
+#[derive(Serialize, Deserialize, Debug)]
+pub struct Upload {
+    pub offset: u64,
+    pub ready: bool,
+}
+
+pub fn digest(bytes: &[u8]) -> String {
+    format!("{:x}", Sha256::digest(bytes))
+}
+pub fn encode(raw: &[u8], text: bool) -> Result<(&'static str, Vec<u8>)> {
+    ensure!(raw.len() <= BLOCK, "oversized block");
+    if text && raw.len() > 8192 {
+        let compressed = zstd::bulk::compress(raw, 3)?;
+        if compressed.len() * 100 <= raw.len() * 95 {
+            return Ok(("zstd", compressed));
+        }
+    }
+    Ok(("identity", raw.to_vec()))
+}
+pub fn decode(codec: &str, data: &[u8], expected: usize, checksum: &str) -> Result<Vec<u8>> {
+    ensure!(
+        data.len() <= BLOCK && expected <= BLOCK && expected > 0,
+        "bad block length"
+    );
+    let raw = match codec {
+        "identity" => data.to_vec(),
+        "zstd" => {
+            let mut decoder = zstd::stream::read::Decoder::new(data)?;
+            decoder.window_log_max(21)?;
+            let mut out = Vec::with_capacity(expected);
+            decoder.take(expected as u64 + 1).read_to_end(&mut out)?;
+            out
+        }
+        _ => bail!("unknown codec"),
+    };
+    ensure!(
+        raw.len() == expected && digest(&raw) == checksum,
+        "block verification failed"
+    );
+    Ok(raw)
+}
+
+#[test]
+fn binary_identity_text_zstd_and_integrity() {
+    let sample = "雨停之后，街灯亮了。".repeat(5000).into_bytes();
+    for (text, codec) in [(true, "zstd"), (false, "identity")] {
+        let (name, encoded) = encode(&sample, text).unwrap();
+        assert_eq!(name, codec);
+        assert_eq!(
+            decode(name, &encoded, sample.len(), &digest(&sample)).unwrap(),
+            sample
+        );
+        assert!(decode(name, &encoded, sample.len() - 1, &digest(&sample)).is_err());
+        assert!(decode(name, &encoded, sample.len(), "wrong").is_err());
+    }
+    assert!(decode("zstd", &[], BLOCK + 1, "").is_err());
+}

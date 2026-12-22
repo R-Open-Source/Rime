@@ -1,0 +1,138 @@
+use rread_core::{Layout, Library, Location, sha_file};
+use std::{fs, io::Write, path::Path};
+
+fn archive(path: &Path, items: &[(&str, &str)]) {
+    let mut z = zip::ZipWriter::new(fs::File::create(path).unwrap());
+    for (name, text) in items {
+        z.start_file(*name, zip::write::SimpleFileOptions::default())
+            .unwrap();
+        z.write_all(text.as_bytes()).unwrap();
+    }
+    z.finish().unwrap();
+}
+#[test]
+fn real_files_survive_reopen_and_reflow() -> anyhow::Result<()> {
+    let tmp = tempfile::tempdir()?;
+    let src = tmp.path().join("早班车.txt");
+    let text = "第一章 灯\n路上有一盏灯🌟\n今天去哪里？\n第二章 云\n回到海边\n";
+    fs::write(&src, text)?;
+    let root = tmp.path().join("library");
+    let mut lib = Library::open(&root)?;
+    let b = lib.import(&src)?;
+    assert_eq!(b.parts, 2);
+    assert_eq!(b.id, sha_file(&src)?);
+    let same = tmp.path().join("改了文件名.txt");
+    fs::copy(&src, &same)?;
+    assert_eq!(lib.import(same)?.id, b.id);
+    let layout = Layout {
+        columns: 12,
+        rows: 2,
+    };
+    let mut at = Location::default();
+    let mut all = String::new();
+    loop {
+        let page = lib.page(&b.id, at, layout)?;
+        all += &page.text;
+        if let Some(next) = page.next {
+            assert_eq!(lib.page(&b.id, next, layout)?.prev, Some(at));
+            at = next;
+        } else {
+            break;
+        }
+    }
+    assert_eq!(all.replace('\n', ""), text.replace('\n', ""));
+    lib.save(&b.id, at)?;
+    lib.toggle_mark(&b.id, at, "海边")?;
+    drop(lib);
+    fs::remove_file(src)?;
+    let mut lib = Library::open(&root)?;
+    assert_eq!(lib.books()?.len(), 1);
+    assert_eq!(lib.book(&b.id)?.position, at);
+    assert!(lib.book(&b.id)?.dirty);
+    assert!(
+        lib.page(&b.id, at, Layout::default())?
+            .text
+            .contains("海边")
+    );
+    assert_eq!(lib.marks(&b.id)?[0].position, at);
+    lib.toggle_mark(&b.id, at, "")?;
+    assert!(lib.marks(&b.id)?.is_empty());
+    Ok(())
+}
+#[test]
+fn cbz_natural_order_and_no_zip_slip() -> anyhow::Result<()> {
+    let tmp = tempfile::tempdir()?;
+    let path = tmp.path().join("Test.cbz");
+    archive(
+        &path,
+        &[
+            ("10.png", "ten"),
+            ("2.png", "two"),
+            ("1.png", "one"),
+            ("../evil.png", "evil"),
+            ("__MACOSX/2.jpg", "metadata"),
+        ],
+    );
+    let mut lib = Library::open(tmp.path())?;
+    let b = lib.import(path)?;
+    assert_eq!(b.parts, 3);
+    let second = lib.page(&b.id, Location { part: 1, offset: 0 }, Layout::default())?;
+    assert_eq!(fs::read(second.image.unwrap())?, b"two");
+    assert!(!tmp.path().join("evil.png").exists());
+    Ok(())
+}
+#[test]
+fn epub_spine_ignores_scripts() -> anyhow::Result<()> {
+    let tmp = tempfile::tempdir()?;
+    let path = tmp.path().join("Test.epub");
+    archive(
+        &path,
+        &[
+            (
+                "META-INF/container.xml",
+                r#"<container><rootfile full-path="EPUB/book.opf"/></container>"#,
+            ),
+            (
+                "EPUB/book.opf",
+                r#"<package><manifest><item id="one" href="a.xhtml"/><item id="two" href="b.xhtml"/></manifest><spine><itemref idref="two"/><itemref idref="one"/></spine></package>"#,
+            ),
+            ("EPUB/a.xhtml", "<html><body>末尾</body></html>"),
+            (
+                "EPUB/b.xhtml",
+                "<html><body><h1>开头</h1><p>细雨<em>落下</em></p><script>ignored</script></body></html>",
+            ),
+        ],
+    );
+    let mut lib = Library::open(tmp.path())?;
+    let b = lib.import(path)?;
+    assert_eq!(b.parts, 2);
+    assert_eq!(
+        lib.page(&b.id, Location::default(), Layout::default())?
+            .text,
+        "开头\n细雨落下"
+    );
+    assert_eq!(
+        lib.page(&b.id, Location { part: 1, offset: 0 }, Layout::default())?
+            .text,
+        "末尾"
+    );
+    Ok(())
+}
+#[test]
+fn malformed_books_do_not_create_shelf_entries() -> anyhow::Result<()> {
+    let tmp = tempfile::tempdir()?;
+    let mut lib = Library::open(tmp.path())?;
+    for (f, body) in [
+        ("t.txt", ""),
+        ("t.epub", "invalid"),
+        ("t.cbz", "invalid"),
+        ("file.bin", "junk"),
+    ] {
+        let path = tmp.path().join(f);
+        fs::write(&path, body)?;
+        assert!(lib.import(path).is_err());
+    }
+    assert!(lib.books()?.is_empty());
+    assert_eq!(fs::read_dir(tmp.path().join("originals"))?.count(), 0);
+    Ok(())
+}

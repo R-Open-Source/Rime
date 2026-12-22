@@ -1,0 +1,153 @@
+use super::*;
+use rread_core::SyncConfig;
+use std::time::Duration;
+
+pub(super) struct Connection {
+    pub config: Option<SyncConfig>,
+    pub pending: Option<SyncConfig>,
+    pub status: String,
+    active: bool,
+    queued: bool,
+    generation: u64,
+    since: Option<std::time::Instant>,
+}
+impl Connection {
+    pub fn new() -> Self {
+        let config = std::env::var("RREAD_SERVER")
+            .ok()
+            .zip(std::env::var("RREAD_TOKEN").ok())
+            .map(|(server, token)| SyncConfig { server, token });
+        Self {
+            config,
+            pending: None,
+            status: String::new(),
+            active: false,
+            queued: false,
+            generation: 0,
+            since: None,
+        }
+    }
+}
+impl Reader {
+    pub(super) fn connect(&mut self, cx: &mut Context<Self>) {
+        if self.sync.config.is_some() {
+            self.synchronize(cx);
+            return;
+        }
+        let choice = cx.prompt_for_paths(PathPromptOptions {
+            files: true,
+            directories: false,
+            multiple: false,
+            prompt: Some("选择同步配置 JSON".into()),
+        });
+        cx.spawn(async move |this, cx| {
+            if let Ok(Ok(Some(paths))) = choice.await {
+                let result = (|| -> Result<SyncConfig> {
+                    let path = paths.first().context("未选择配置")?;
+                    ensure!(
+                        path.is_file() && path.metadata()?.len() <= 16384,
+                        "请选择小于 16 KiB 的 JSON 配置"
+                    );
+                    let cfg: SyncConfig = serde_json::from_slice(&std::fs::read(path)?)
+                        .context("JSON 需包含 server 和 token")?;
+                    ensure!(
+                        cfg.server.len() <= 260 && !cfg.server.chars().any(char::is_control),
+                        "无效的服务器地址"
+                    );
+                    Ok(cfg)
+                })();
+                this.update(cx, |s, cx| {
+                    match result {
+                        Ok(cfg) => s.sync.pending = Some(cfg),
+                        Err(e) => s.notice = format!("{e:#}"),
+                    }
+                    cx.notify()
+                })
+                .ok();
+            }
+        })
+        .detach();
+    }
+    pub(super) fn schedule(&mut self, cx: &mut Context<Self>) {
+        if self.sync.config.is_none() {
+            return;
+        }
+        self.sync.generation += 1;
+        let generation = self.sync.generation;
+        let start = self.sync.since.get_or_insert_with(std::time::Instant::now);
+        let delay = if self.reading.is_none() || start.elapsed().as_secs() >= 15 {
+            0
+        } else {
+            2
+        };
+        cx.spawn(async move |this, cx| {
+            cx.background_executor()
+                .timer(Duration::from_secs(delay))
+                .await;
+            this.update(cx, |s, cx| {
+                if s.sync.generation == generation {
+                    s.synchronize(cx)
+                }
+            })
+            .ok();
+        })
+        .detach();
+    }
+    pub(super) fn synchronize(&mut self, cx: &mut Context<Self>) {
+        let Some(cfg) = self.sync.config.clone() else {
+            return;
+        };
+        if self.sync.active {
+            self.sync.queued = true;
+            return;
+        }
+        self.sync.since = None;
+        self.sync.active = true;
+        self.sync.status = "正在同步…".into();
+        let root = self.root.clone();
+        let current = self.reading.as_ref().map(|r| r.book.id.clone());
+        let task = cx.background_spawn(async move {
+            let mut library = Library::open(root)?;
+            let report = if let Some(id) = current {
+                library.send_reading(&cfg, &id)?;
+                None
+            } else {
+                Some(library.sync(&cfg)?)
+            };
+            Ok::<_, anyhow::Error>((report, library.books()?))
+        });
+        cx.spawn(async move |this, cx| {
+            let result = task.await;
+            this.update(cx, |s, cx| {
+                s.sync.active = false;
+                match result {
+                    Err(e) => s.sync.status = format!("待同步 · {e}"),
+                    Ok((report, books)) => {
+                        if let Some(reader) = &mut s.reading {
+                            if let Some(b) = books.iter().find(|b| b.id == reader.book.id) {
+                                reader.book.conflict = b.conflict;
+                            }
+                        }
+                        s.books = books;
+                        s.sync.status = match report {
+                            Some(r) if r.conflicts > 0 => {
+                                format!("{} 本书需要选择续读位置", r.conflicts)
+                            }
+                            Some(r) => {
+                                format!("已同步 · 上传 {} 本，下载 {} 本", r.uploaded, r.downloaded)
+                            }
+                            None => "阅读记录已发送".into(),
+                        };
+                    }
+                }
+                if std::mem::take(&mut s.sync.queued) {
+                    s.synchronize(cx);
+                }
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+        cx.notify();
+    }
+}

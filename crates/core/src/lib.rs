@@ -1,0 +1,274 @@
+//! Local-first library. Every title is identified by the digest of its original file.
+mod formats;
+mod pages;
+mod sync;
+use anyhow::{Context, Result, ensure};
+pub use pages::{Layout, Page};
+use rusqlite::{Connection, OptionalExtension, params};
+use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
+use std::{
+    fs::{self, File},
+    io::{Read, Write},
+    path::{Path, PathBuf},
+    time::Duration,
+};
+pub use sync::{SyncConfig, SyncReport};
+use uuid::Uuid;
+
+pub use rread_protocol::{BLOCK, Location};
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Book {
+    pub id: String,
+    pub title: String,
+    pub format: String,
+    pub bytes: u64,
+    pub parts: u32,
+    pub position: Location,
+    pub revision: i64,
+    pub dirty: bool,
+    pub conflict: Option<Location>,
+}
+impl Book {
+    pub fn comic(&self) -> bool {
+        matches!(self.format.as_str(), "cbz" | "zip")
+    }
+}
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Bookmark {
+    pub id: String,
+    pub position: Location,
+    pub label: String,
+}
+
+pub struct Library {
+    db: Connection,
+    root: PathBuf,
+}
+const FIELDS: &str = "id,title,format,bytes,parts,part,off,revision,dirty,remote_part,remote_off";
+fn read_book(r: &rusqlite::Row<'_>) -> rusqlite::Result<Book> {
+    let other: Option<u32> = r.get(9)?;
+    Ok(Book {
+        id: r.get(0)?,
+        title: r.get(1)?,
+        format: r.get(2)?,
+        bytes: r.get::<_, i64>(3)? as u64,
+        parts: r.get(4)?,
+        position: Location {
+            part: r.get(5)?,
+            offset: r.get(6)?,
+        },
+        revision: r.get(7)?,
+        dirty: r.get(8)?,
+        conflict: other.map(|part| Location {
+            part,
+            offset: r.get(10).unwrap_or(0),
+        }),
+    })
+}
+
+impl Library {
+    pub fn open(root: impl AsRef<Path>) -> Result<Self> {
+        let root = root.as_ref().to_path_buf();
+        for dir in ["originals", "cache", "incoming"] {
+            fs::create_dir_all(root.join(dir))?;
+        }
+        let db = Connection::open(root.join("library.sqlite3"))?;
+        db.busy_timeout(Duration::from_secs(10))?;
+        db.execute_batch(include_str!("schema.sql"))?;
+        db.execute(
+            "INSERT OR IGNORE INTO settings(key,val) VALUES('device',?)",
+            [Uuid::new_v4().to_string()],
+        )?;
+        Ok(Self { db, root })
+    }
+    pub fn books(&self) -> Result<Vec<Book>> {
+        let mut q = self.db.prepare(&format!(
+            "SELECT {FIELDS} FROM books ORDER BY touched DESC,rowid DESC"
+        ))?;
+        Ok(q.query_map([], read_book)?
+            .collect::<rusqlite::Result<_>>()?)
+    }
+    pub fn book(&self, id: &str) -> Result<Book> {
+        Ok(self.db.query_row(
+            &format!("SELECT {FIELDS} FROM books WHERE id=?"),
+            [id],
+            read_book,
+        )?)
+    }
+    pub fn original(&self, id: &str) -> Result<PathBuf> {
+        ensure!(
+            id.len() == 64 && id.bytes().all(|b| b.is_ascii_hexdigit()),
+            "无效的图书标识"
+        );
+        Ok(self.root.join("originals").join(id))
+    }
+    pub fn import(&mut self, path: impl AsRef<Path>) -> Result<Book> {
+        let path = path.as_ref();
+        let ext = path
+            .extension()
+            .and_then(|e| e.to_str())
+            .unwrap_or("")
+            .to_ascii_lowercase();
+        ensure!(
+            matches!(ext.as_str(), "txt" | "epub" | "cbz" | "zip"),
+            "请选择 TXT、EPUB、CBZ 或图片 ZIP"
+        );
+        let title = path
+            .file_stem()
+            .unwrap_or_default()
+            .to_string_lossy()
+            .chars()
+            .filter(|c| !c.is_control())
+            .take(250)
+            .collect::<String>();
+        let mut src = File::open(path)?;
+        ensure!(src.metadata()?.is_file(), "请选择普通文件");
+        let mut temp = tempfile::NamedTempFile::new_in(self.root.join("incoming"))?;
+        let mut hasher = Sha256::new();
+        let mut buf = vec![0; BLOCK];
+        loop {
+            let count = src.read(&mut buf)?;
+            if count == 0 {
+                break;
+            }
+            temp.write_all(&buf[..count])?;
+            hasher.update(&buf[..count]);
+        }
+        temp.as_file().sync_all()?;
+        let id = format!("{:x}", hasher.finalize());
+        self.adopt(&id, &title, &ext, temp.path())
+    }
+    fn adopt(&mut self, id: &str, title: &str, ext: &str, path: &Path) -> Result<Book> {
+        let target = self.original(id)?;
+        let bytes = path.metadata()?.len();
+        ensure!(bytes > 0, "空文件");
+        if self
+            .db
+            .query_row("SELECT 1 FROM books WHERE id=?", [id], |r| {
+                r.get::<_, i32>(0)
+            })
+            .optional()?
+            .is_some()
+        {
+            if !target.exists() {
+                fs::rename(path, target)?;
+            }
+            return self.book(id);
+        }
+        // Keep parsing and archive I/O out of the database's main write transaction.
+        self.db.execute_batch("DROP TABLE IF EXISTS temp.staging; CREATE TEMP TABLE staging(n INTEGER PRIMARY KEY,label TEXT,body TEXT,entry INTEGER);")?;
+        let mut count = 0u32;
+        {
+            let mut insert = self.db.prepare("INSERT INTO staging VALUES(?,?,?,?)")?;
+            formats::index(path, ext, |p| {
+                insert.execute(params![count, p.label, p.text, p.entry])?;
+                count += 1;
+                Ok(())
+            })
+            .context("无法解析书籍")?;
+        }
+        ensure!(count != 0, "书内没有可读内容");
+        let tx = self
+            .db
+            .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+        if !target.exists() {
+            fs::rename(path, &target)?;
+        } else if sha_file(&target)? != id {
+            anyhow::bail!("已有原件损坏，请先备份并修复");
+        }
+        if tx.execute(
+            "INSERT OR IGNORE INTO books(id,title,format,bytes,parts) VALUES(?,?,?,?,?)",
+            params![id, title, ext, i64::try_from(bytes)?, count],
+        )? > 0
+        {
+            tx.execute(
+                "INSERT INTO sections SELECT ?,n,label,body,entry FROM staging",
+                [id],
+            )?;
+        }
+        tx.execute_batch("DROP TABLE staging;")?;
+        tx.commit()?;
+        self.book(id)
+    }
+    pub fn contents(&self, id: &str) -> Result<Vec<(u32, String)>> {
+        let mut q = self
+            .db
+            .prepare("SELECT n,label FROM sections WHERE book=? ORDER BY n")?;
+        Ok(q.query_map([id], |r| Ok((r.get(0)?, r.get(1)?)))?
+            .collect::<rusqlite::Result<_>>()?)
+    }
+    pub fn save(&self, id: &str, at: Location) -> Result<()> {
+        self.validate(id, at)?;
+        // One row is the current position and the durable, coalescing outbox.
+        self.db.execute("UPDATE books SET part=?2,off=?3,seq=seq+1,dirty=1,touched=unixepoch('subsec') WHERE id=?1 AND (part<>?2 OR off<>?3)",params![id,at.part,at.offset])?;
+        Ok(())
+    }
+    fn validate(&self, id: &str, at: Location) -> Result<()> {
+        let s: Option<String> = self.db.query_row(
+            "SELECT body FROM sections WHERE book=? AND n=?",
+            params![id, at.part],
+            |r| r.get(0),
+        )?;
+        if let Some(text) = s {
+            ensure!(
+                (at.offset as usize) < text.encode_utf16().count(),
+                "超出章节范围"
+            );
+        } else {
+            ensure!(at.offset <= 10000, "无效的页内偏移");
+        }
+        Ok(())
+    }
+    pub fn resolve(&self, id: &str, use_local: bool) -> Result<()> {
+        let b = self.book(id)?;
+        let other = b.conflict.context("没有待处理的冲突")?;
+        let p = if use_local { b.position } else { other };
+        ensure!(self.db.execute("UPDATE books SET part=?,off=?,dirty=?,seq=seq+1,remote_part=NULL,remote_off=NULL WHERE id=? AND revision=? AND remote_part IS NOT NULL",params![p.part,p.offset,use_local,id,b.revision])?==1,"进度有变化，请重新选择");
+        Ok(())
+    }
+    pub fn marks(&self, id: &str) -> Result<Vec<Bookmark>> {
+        let mut q = self.db.prepare(
+            "SELECT id,part,off,label FROM marks WHERE book=? AND NOT deleted ORDER BY part,off",
+        )?;
+        Ok(q.query_map([id], |r| {
+            Ok(Bookmark {
+                id: r.get(0)?,
+                position: Location {
+                    part: r.get(1)?,
+                    offset: r.get(2)?,
+                },
+                label: r.get(3)?,
+            })
+        })?
+        .collect::<rusqlite::Result<_>>()?)
+    }
+    pub fn toggle_mark(&mut self, id: &str, at: Location, label: &str) -> Result<()> {
+        self.validate(id, at)?;
+        let tx = self.db.transaction()?;
+        if tx.execute(
+            "UPDATE marks SET deleted=1, dirty=1 WHERE book=? AND part=? AND off=? AND deleted=0",
+            params![id, at.part, at.offset],
+        )? == 0
+        {
+            tx.execute(
+                "INSERT INTO marks(id,book,part,off,label) VALUES(?,?,?,?,?)",
+                params![
+                    Uuid::new_v4().to_string(),
+                    id,
+                    at.part,
+                    at.offset,
+                    label.chars().take(120).collect::<String>()
+                ],
+            )?;
+        }
+        tx.commit()?;
+        Ok(())
+    }
+}
+pub fn sha_file(path: &Path) -> Result<String> {
+    let mut hash = Sha256::new();
+    std::io::copy(&mut File::open(path)?, &mut hash)?;
+    Ok(format!("{:x}", hash.finalize()))
+}
