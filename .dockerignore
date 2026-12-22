@@ -1,0 +1,14 @@
+**
+!Cargo.toml
+!Cargo.lock
+!server/Cargo.toml
+!server/src/*.rs
+!server/migrations/*.sql
+!crates/protocol/Cargo.toml
+!crates/protocol/src/*.rs
+!crates/core/Cargo.toml
+!crates/core/src/*.rs
+!crates/bridge/Cargo.toml
+!crates/bridge/src/*.rs
+!apps/desktop/Cargo.toml
+!apps/desktop/src/main.rs

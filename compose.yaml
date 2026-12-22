@@ -1,0 +1,37 @@
+services:
+  database:
+    image: postgres:17-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: rread
+      POSTGRES_DB: rread
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Run scripts/init-sync.py first}
+    volumes:
+      - database:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "rread", "-d", "rread"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+
+  reader:
+    build: .
+    restart: unless-stopped
+    depends_on:
+      database:
+        condition: service_healthy
+    environment:
+      DATABASE_URL: postgresql://rread:${POSTGRES_PASSWORD:?Missing PostgreSQL password}@database:5432/rread
+      RREAD_TOKEN: ${RREAD_TOKEN:?Missing rRead token}
+    ports:
+      - "127.0.0.1:8686:8686"
+    volumes:
+      - originals:/library
+    read_only: true
+    cap_drop: ["ALL"]
+    security_opt:
+      - no-new-privileges:true
+
+volumes:
+  database:
+  originals:

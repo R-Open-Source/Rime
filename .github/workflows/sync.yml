@@ -1,0 +1,42 @@
+name: Self-hosted sync verification
+on: workflow_dispatch
+permissions:
+  contents: read
+
+jobs:
+  sync:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Prepare a disposable library
+        run: |
+          python3 scripts/init-sync.py
+          test "$(stat -c '%a' .env)" = 600
+          test "$(stat -c '%a' sync.json)" = 600
+          if python3 scripts/init-sync.py; then exit 1; fi
+          docker compose config -q
+          docker compose up --build --wait
+      - name: Transfer a novel and a comic between isolated clients
+        run: |
+          curl --fail --retry 12 --retry-connrefused --retry-delay 1 http://127.0.0.1:8686/health
+          . ./.env
+          export RREAD_TEST_SERVER=http://127.0.0.1:8686 RREAD_TEST_TOKEN="$RREAD_TOKEN"
+          cargo test --locked -p rread-core --test sync -- --ignored --nocapture
+      - name: Recreate both containers and verify the original files
+        run: |
+          docker compose down
+          docker compose up --wait
+          curl --fail --retry 12 --retry-connrefused --retry-delay 1 http://127.0.0.1:8686/health
+          . ./.env
+          curl --fail -s -H "Authorization: Bearer $RREAD_TOKEN" http://127.0.0.1:8686/v1/books?after=0 \
+            | jq -e '.items | length == 2 and all(.ready)'
+          docker compose exec -T reader sh -ec 'cd /library; set -- *; test "$#" -eq 2; for f in "$@"; do
+             test "${#f}" -eq 64
+             echo "$f  $f" | sha256sum -c -
+          done'
+      - name: Remove the disposable test stack
+        if: always()
+        run: docker compose down -v
