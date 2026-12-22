@@ -21,6 +21,7 @@ pub struct SyncReport {
     pub uploaded: u32,
     pub downloaded: u32,
     pub conflicts: u32,
+    pub shelf_conflicts: u32,
     pub sent_bytes: u64,
     pub received_bytes: u64,
 }
@@ -126,6 +127,11 @@ impl Library {
                 [&binding],
             )?;
         }
+        let pending = self.pending_shelf()?;
+        ensure!(
+            first.shelf_edits || pending.is_empty(),
+            "请升级 rRead 同步服务以同步书名和最近删除，本机修改已保留"
+        );
         let mut uploads = Vec::new();
         // Register originals and send small records before transferring any large files.
         for b in self.books()? {
@@ -140,7 +146,13 @@ impl Library {
                     bytes: b.bytes,
                     parts: b.parts,
                     format: b.format.clone(),
-                    title: b.title.clone(),
+                    // The immutable name is needed to recognize a title page.
+                    // A display override travels separately in the shelf edit.
+                    title: self.db.query_row(
+                        "SELECT title FROM books WHERE id=?",
+                        [&b.id],
+                        |row| row.get(0),
+                    )?,
                 };
                 ensure!(meta.valid(), "文件信息不符合传输约定");
                 let up: Upload = remote
@@ -159,6 +171,21 @@ impl Library {
             self.flush_progress(&remote, &b)?;
             self.push_marks(&remote, &b.id)?;
         }
+        for (id, edit) in pending {
+            let mut response = remote
+                .agent
+                .put(format!("{}/{id}/shelf", remote.base))
+                .header("authorization", &remote.auth)
+                .config()
+                .http_status_as_error(false)
+                .build()
+                .send_json(&edit)?;
+            let status = response.status().as_u16();
+            ensure!(matches!(status, 200 | 409), "书架修改未被接受 ({status})");
+            let current: ShelfState = response.body_mut().read_json()?;
+            self.merge_shelf(&id, &current, None, Some(&edit))?;
+            report.shelf_conflicts += u32::from(status == 409);
+        }
         for (meta, offset) in uploads {
             self.upload(&remote, &meta, offset, &mut report)?;
         }
@@ -170,7 +197,10 @@ impl Library {
                     entry.meta.valid() && entry.cursor > cursor,
                     "无效的远端书目"
                 );
-                if entry.ready {
+                if entry.shelf.trashed || entry.ready {
+                    self.merge_shelf(&entry.meta.id, &entry.shelf, Some(&entry.meta), None)?;
+                }
+                if entry.ready && !entry.shelf.trashed {
                     let id = &entry.meta.id;
                     if !self.original(id)?.exists() || self.book(id).is_err() {
                         self.download(&remote, &entry.meta, &mut report)?;
@@ -189,7 +219,8 @@ impl Library {
             }
         }
         report.conflicts = self.db.query_row(
-            "SELECT count(*) FROM books WHERE remote_part IS NOT NULL",
+            "SELECT count(*) FROM books WHERE remote_part IS NOT NULL
+             AND NOT EXISTS(SELECT 1 FROM shelf WHERE shelf.book=books.id AND trashed)",
             [],
             |r| r.get(0),
         )?;

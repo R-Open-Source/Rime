@@ -41,6 +41,8 @@ func thumbnail(_ source: CGImageSource, pixels: Int) -> CGImage? {
 struct Bookshelf: View {
     @ObservedObject var store: BookStore
     let onImport: () -> Void
+    @State private var editing: Book?
+    @State private var removing: Book?
     #if os(iOS)
     @Environment(\.horizontalSizeClass) private var widthClass
     private var wide: Bool { widthClass == .regular }
@@ -58,20 +60,33 @@ struct Bookshelf: View {
                     welcome
                 } else if !store.books.isEmpty {
                     let shelf = store.shelf
-                    if let active = shelf.first(where: \.started) ?? shelf.first {
-                        Button { store.open(active) } label: { latest(active) }.accessibilityIdentifier("resume")
+                    if store.filter != .trash, let active = shelf.first(where: \.started) ?? shelf.first {
+                        ZStack(alignment: .topTrailing) {
+                            Button { store.open(active) } label: { latest(active) }
+                                .accessibilityIdentifier("resume")
+                                .contextMenu { actions(for: active) }
+                            options(active, hero: true).padding(6)
+                        }
                     }
                     Picker("分类", selection: $store.filter) {
                         ForEach(ShelfFilter.allCases) { Text($0.rawValue).tag($0) }
                     }.pickerStyle(.segmented)
-                    if shelf.isEmpty { Text("这个分类里还没有书").foregroundStyle(.secondary) }
-                    LazyVGrid(columns: grid, alignment: .leading, spacing: 22) {
-                        ForEach(shelf) { book in
-                            let status = book.conflict != nil ? "选择进度" :
-                                book.started ? "\(Int((book.progress * 100).rounded()))%" : "未读"
-                            Button { store.open(book) } label: {
-                                Jacket(title: book.title, caption: "\(book.format.uppercased()) · \(status)",
-                                       book: book, db: store.library)
+                    if store.filter == .trash {
+                        recycleList(shelf)
+                    } else {
+                        if shelf.isEmpty { Text("这个分类里还没有书").foregroundStyle(.secondary) }
+                        LazyVGrid(columns: grid, alignment: .leading, spacing: 22) {
+                            ForEach(shelf) { book in
+                                let status = book.conflict != nil ? "选择进度" :
+                                    book.started ? "\(Int((book.progress * 100).rounded()))%" : "未读"
+                                ZStack(alignment: .bottomTrailing) {
+                                    Button { store.open(book) } label: {
+                                        Jacket(title: book.title, caption: "\(book.format.uppercased()) · \(status)",
+                                               book: book, db: store.library)
+                                    }
+                                    .contextMenu { actions(for: book) }
+                                    options(book, hero: false)
+                                }
                             }
                         }
                     }
@@ -79,6 +94,63 @@ struct Bookshelf: View {
             }
             .padding(.horizontal, wide ? 30 : 18).padding(.bottom, 30)
             .buttonStyle(.plain)
+        }
+        .sheet(item: $editing) { book in
+            RenameBook(book: book) { store.rename(book, to: $0) }
+        }
+        .alert("移至最近删除？", isPresented: Binding(
+            get: { removing != nil }, set: { if !$0 { removing = nil } }
+        ), presenting: removing) { book in
+            Button("取消", role: .cancel) {}
+            Button("移至最近删除", role: .destructive) { store.setTrashed(book, true) }
+        } message: { book in
+            Text("“\(book.title)”将在同步后从所有设备的书架移除。书签和进度会保留，可在「最近删除」中恢复。源文件不受影响。")
+        }
+    }
+
+    @ViewBuilder
+    private func actions(for book: Book) -> some View {
+        Button { editing = book } label: { Label("重命名", systemImage: "pencil") }
+            .accessibilityIdentifier("rename-book")
+        Button(role: .destructive) { removing = book } label: { Label("删除", systemImage: "trash") }
+            .accessibilityIdentifier("delete-book")
+    }
+
+    private func options(_ book: Book, hero: Bool) -> some View {
+        Menu {
+            actions(for: book)
+        } label: {
+            Image(systemName: "ellipsis").font(.body.bold())
+                .foregroundStyle(hero ? Color.white : Color.secondary)
+                .frame(width: 30, height: 30)
+                .background(hero ? Color.black.opacity(0.38) : Color.clear, in: Circle())
+                .frame(width: 44, height: 44)
+                .contentShape(Rectangle())
+        }
+        .accessibilityLabel("管理 \(book.title)")
+        .accessibilityIdentifier(hero ? "resume-more" : "more-\(book.id)")
+        .disabled(store.busy)
+    }
+
+    @ViewBuilder
+    private func recycleList(_ entries: [Book]) -> some View {
+        Text(entries.isEmpty ? "最近删除为空" : "恢复后，其他设备会在同步时重新显示书籍、进度和书签。")
+            .font(.subheadline).foregroundStyle(.secondary)
+        LazyVStack(spacing: 20) {
+            ForEach(entries) { book in
+                HStack(spacing: 14) {
+                    Cover.stock(Cover.number(book.title))
+                        .frame(width: 42, height: 60).clipped().cornerRadius(4)
+                    VStack(alignment: .leading, spacing: 5) {
+                        Text(book.title).font(.headline).lineLimit(2)
+                        Text(book.cloudOnly ? "恢复时下载原件" : "\(book.format.uppercased()) · \(book.markCount) 个书签")
+                            .font(.caption).foregroundStyle(.secondary)
+                    }
+                    Spacer()
+                    Button("恢复") { store.setTrashed(book, false) }
+                        .buttonStyle(.bordered).accessibilityIdentifier("restore-book")
+                }
+            }
         }
     }
 
@@ -155,8 +227,8 @@ private struct Jacket: View {
                 }
                 .clipShape(RoundedRectangle(cornerRadius: 6))
                 .shadow(color: .black.opacity(0.16), radius: 6, y: 4)
-            Text(title).lineLimit(1).font(.subheadline.bold()).padding(.top, 5)
-            Text(caption).lineLimit(1).font(.caption).foregroundStyle(.secondary)
+            Text(title).lineLimit(1).font(.subheadline.bold()).padding(.top, 5).padding(.trailing, 30)
+            Text(caption).lineLimit(1).font(.caption).foregroundStyle(.secondary).padding(.trailing, 30)
         }
         .multilineTextAlignment(.leading)
         .task(id: book.id) {
@@ -169,5 +241,67 @@ private struct Jacket: View {
             }.value
             if !Task.isCancelled { cover = value }
         }
+    }
+}
+
+
+private struct RenameBook: View {
+    let book: Book
+    let save: (String) -> Void
+    @Environment(\.dismiss) private var dismiss
+    @State private var title: String
+    @FocusState private var focused: Bool
+
+    init(book: Book, save: @escaping (String) -> Void) {
+        self.book = book
+        self.save = save
+        _title = State(initialValue: book.title)
+    }
+
+    private var trimmed: String { title.trimmingCharacters(in: .whitespacesAndNewlines) }
+    private var isValid: Bool {
+        (1...250).contains(trimmed.unicodeScalars.count) && trimmed.rangeOfCharacter(from: .controlCharacters) == nil
+    }
+    private var extracted: String? {
+        guard let start = book.title.firstIndex(of: "《"),
+              let end = book.title[start...].firstIndex(of: "》") else { return nil }
+        let name = book.title[book.title.index(after: start)..<end].trimmingCharacters(in: .whitespaces)
+        return !name.isEmpty && name != trimmed ? name : nil
+    }
+    private func commit() {
+        guard isValid else { return }
+        save(trimmed)
+        dismiss()
+    }
+    var body: some View {
+        NavigationStack {
+            Form {
+                Section {
+                    HStack {
+                        TextField("请输入书名", text: $title)
+                            .focused($focused).onSubmit(commit).accessibilityIdentifier("title-field")
+                        if !title.isEmpty {
+                            Button { title = ""; focused = true } label: {
+                                Image(systemName: "xmark.circle.fill").foregroundStyle(.secondary)
+                            }.buttonStyle(.plain).accessibilityLabel("清空书名").accessibilityIdentifier("clear-title")
+                        }
+                    }
+                    if let extracted {
+                        Button("提取书名「\(extracted)」") { title = extracted }
+                    }
+                } footer: {
+                    Text(isValid ? "书名会随书库同步，原文件名不变。" : "请输入 1 至 250 个字符。")
+                }
+            }
+            .navigationTitle("修改书名")
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) { Button("取消") { dismiss() } }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("保存", action: commit).disabled(!isValid).accessibilityIdentifier("save-title")
+                }
+            }
+            .onAppear { focused = true }
+        }
+        .presentationDetents([.medium, .large])
     }
 }

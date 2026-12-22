@@ -2,10 +2,12 @@ import Foundation
 import SwiftUI
 
 enum ShelfFilter: String, CaseIterable, Identifiable {
-    case all = "全部", novels = "小说", comics = "漫画", marked = "书签"
+    case all = "全部", novels = "小说", comics = "漫画", marked = "书签", trash = "最近删除"
     var id: String { rawValue }
     func includes(_ book: Book) -> Bool {
+        if book.trashed { return self == .trash }
         switch self {
+        case .trash: return false
         case .all: return true
         case .novels: return !book.comic
         case .comics: return book.comic
@@ -23,6 +25,7 @@ final class BookStore: ObservableObject {
     @Published var busy = false
     @Published var syncing = false
     @Published var notice = ""
+    @Published var recentlyRemoved: Book?
     @Published private(set) var pendingServer: String?
     @Published private(set) var connected = false
     private var pending: Server?
@@ -49,6 +52,7 @@ final class BookStore: ObservableObject {
                                    apply: @escaping (T) -> Void) {
         guard !busy else { return }
         busy = true
+        recentlyRemoved = nil
         notice = ""
         Task {
             do {
@@ -138,7 +142,37 @@ final class BookStore: ObservableObject {
         notice = ""
     }
 
+    func rename(_ book: Book, to title: String) {
+        work({ db in
+            try db.renameBook(id: book.id, title: title)
+            return try db.books()
+        }) { books in
+            self.books = books
+            self.schedule()
+        }
+    }
+
+    func setTrashed(_ book: Book, _ trash: Bool) {
+        work({ db in
+            try db.setTrashed(id: book.id, trashed: trash)
+            return try db.books()
+        }) { books in
+            self.books = books
+            self.recentlyRemoved = trash ? book : nil
+            if trash {
+                self.notice = "已移至最近删除"
+            } else if book.cloudOnly {
+                self.notice = "已请求恢复，连接原同步服务器后下载"
+            } else {
+                self.filter = .all
+                self.notice = "已恢复到书架"
+            }
+            self.schedule()
+        }
+    }
+
     func open(_ book: Book, at anchor: Anchor? = nil) {
+        guard !book.trashed else { return }
         let previous = reading
         let dimensions = layout
         work({ try $0.open(book, at: anchor, layout: dimensions, previous: previous) }) { page in
@@ -205,11 +239,14 @@ final class BookStore: ObservableObject {
                     }
                     return (try db.books(), status)
                 }.value
-                books = newBooks
+                if !busy && !queued { books = newBooks }
                 if let current = reading, let book = books.first(where: { $0.id == current.book.id }) {
                     reading?.book = book
                 }
-                if !message.isEmpty { notice = message }
+                if let old = recentlyRemoved, !newBooks.contains(where: { $0.id == old.id && $0.trashed }) {
+                    recentlyRemoved = nil
+                }
+                if !message.isEmpty && recentlyRemoved == nil { notice = message }
             } catch {
                 notice = "待同步 · \(error.localizedDescription)"
             }

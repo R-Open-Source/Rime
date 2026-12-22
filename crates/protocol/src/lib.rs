@@ -7,6 +7,46 @@ use std::io::Read;
 pub const BLOCK: usize = 1 << 20;
 pub const MAX_BOOK: u64 = 16 << 30;
 pub const PAGE_SIZE: i64 = 50;
+pub const MAX_TITLE_CHARS: usize = 250;
+pub fn valid_title(name: &str) -> bool {
+    !name.is_empty()
+        && name == name.trim()
+        && !name.chars().any(char::is_control)
+        && name.chars().count() <= MAX_TITLE_CHARS
+}
+
+/// Separate counters prevent a stale title edit from undoing a newer removal,
+/// and keep both changes independent from a user's reading position.
+#[derive(Clone, Default, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ShelfState {
+    pub title: Option<String>,
+    pub title_version: i64,
+    pub trashed: bool,
+    pub trash_version: i64,
+}
+impl ShelfState {
+    pub fn valid(&self) -> bool {
+        self.title_version >= 0
+            && self.trash_version >= 0
+            && self.title.as_deref().is_none_or(valid_title)
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "action", rename_all = "snake_case", deny_unknown_fields)]
+pub enum ShelfEdit {
+    Rename { base: i64, title: String },
+    Trash { base: i64, trashed: bool },
+}
+impl ShelfEdit {
+    pub fn valid(&self) -> bool {
+        match self {
+            Self::Rename { base, title } => *base >= 0 && valid_title(title),
+            Self::Trash { base, .. } => *base >= 0,
+        }
+    }
+}
 #[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, PartialEq, Eq)]
 pub struct Location {
     pub part: u32,
@@ -70,6 +110,8 @@ pub struct Mark {
 #[derive(Serialize, Deserialize, Debug)]
 pub struct Item {
     pub meta: Meta,
+    #[serde(default)]
+    pub shelf: ShelfState,
     pub head: Head,
     pub ready: bool,
     pub cursor: i64,
@@ -77,6 +119,8 @@ pub struct Item {
 #[derive(Serialize, Deserialize, Debug)]
 pub struct Catalog {
     pub server: String,
+    #[serde(default)]
+    pub shelf_edits: bool,
     pub items: Vec<Item>,
 }
 #[derive(Serialize, Deserialize, Debug)]

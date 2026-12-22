@@ -129,7 +129,7 @@ impl Reader {
             } else {
                 Some(library.sync(&cfg)?)
             };
-            Ok::<_, anyhow::Error>((report, library.books()?))
+            Ok::<_, anyhow::Error>((report, library.inventory()?))
         });
         cx.spawn(async move |this, cx| {
             let result = task.await;
@@ -143,8 +143,24 @@ impl Reader {
                         {
                             reader.book.conflict = b.conflict;
                         }
-                        s.books = books;
+                        if s.popup
+                            .as_ref()
+                            .is_some_and(|p| !books.iter().any(|b| b.id == p.book.id && !b.trashed))
+                        {
+                            s.popup = None;
+                            s.name = Default::default();
+                        }
+                        // A concurrent local edit schedules a follow-up sync. Do
+                        // not replace the newer UI with its older snapshot.
+                        if !s.busy && !s.sync.queued {
+                            s.books = books;
+                        }
                         s.sync.status = match report {
+                            Some(r) if r.shelf_conflicts > 0 => {
+                                s.notice = "其他设备已修改这本书，已保留服务器上的较新版本".into();
+                                s.undo = None;
+                                "已同步 · 书架有更新".into()
+                            }
                             Some(r) if r.conflicts > 0 => {
                                 format!("{} 本书需要选择续读位置", r.conflicts)
                             }

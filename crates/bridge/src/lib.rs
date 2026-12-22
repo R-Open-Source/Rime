@@ -35,6 +35,15 @@ impl MobileLibrary {
     pub fn list_books(&self) -> Result<String> {
         serde_json::to_string(&self.open()?.books().map_err(error)?).map_err(error)
     }
+    pub fn list_shelf(&self) -> Result<String> {
+        serde_json::to_string(&self.open()?.inventory().map_err(error)?).map_err(error)
+    }
+    pub fn rename_book(&self, id: String, title: String) -> Result<()> {
+        self.open()?.rename_book(&id, &title).map_err(error)
+    }
+    pub fn set_trashed(&self, id: String, trashed: bool) -> Result<()> {
+        self.open()?.set_trashed(&id, trashed).map_err(error)
+    }
     pub fn import_book(&self, path: String) -> Result<String> {
         Ok(self.open()?.import(path).map_err(error)?.id)
     }

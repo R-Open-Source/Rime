@@ -1,0 +1,171 @@
+//! Display names and recoverable shelf membership are independent of the
+//! immutable file, its imported name, its reading position, and its bookmarks.
+use super::*;
+use rread_protocol::{Meta, ShelfEdit, ShelfState, valid_title};
+
+impl Library {
+    /// Active books plus the recycle bin, including metadata-only entries.
+    /// Normal clients that request books() never see removed books.
+    pub fn inventory(&self) -> Result<Vec<Book>> {
+        let mut q = self.db.prepare(&format!(
+            "SELECT {FIELDS} FROM books ORDER BY touched DESC,rowid DESC"
+        ))?;
+        let mut books = q
+            .query_map([], read_book)?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        let mut q = self.db.prepare(
+            "SELECT remote_meta,title FROM shelf WHERE remote_meta IS NOT NULL
+             AND NOT EXISTS(SELECT 1 FROM books WHERE id=shelf.book) ORDER BY changed DESC",
+        )?;
+        let mut rows = q.query([])?;
+        while let Some(row) = rows.next()? {
+            let meta: Meta = serde_json::from_str(&row.get::<_, String>(0)?)?;
+            books.push(Book {
+                id: meta.id,
+                title: row.get::<_, Option<String>>(1)?.unwrap_or(meta.title),
+                format: meta.format,
+                parts: meta.parts,
+                bytes: meta.bytes,
+                trashed: true,
+                cloud_only: true,
+                position: Location::default(),
+                progress: 0.,
+                section: String::new(),
+                revision: 0,
+                dirty: false,
+                mark_count: 0,
+                conflict: None,
+            });
+        }
+        Ok(books)
+    }
+
+    pub fn rename_book(&self, id: &str, title: &str) -> Result<()> {
+        let title = title.trim();
+        ensure!(
+            valid_title(title),
+            "书名需为 1 至 250 个字符，不能包含换行或控制字符"
+        );
+        let b = self.book(id)?;
+        ensure!(!b.trashed, "请先恢复书籍");
+        if title == b.title {
+            return Ok(());
+        }
+        let count = self.db.execute(
+            "INSERT INTO shelf(book,title,title_dirty) VALUES(?1,?2,1)
+             ON CONFLICT(book) DO UPDATE SET title=?2,title_dirty=1 WHERE NOT trashed",
+            params![id, title],
+        )?;
+        ensure!(count == 1, "请先恢复书籍");
+        Ok(())
+    }
+
+    pub fn set_trashed(&self, id: &str, trashed: bool) -> Result<()> {
+        let tx = self.db.unchecked_transaction()?;
+        let available: bool = tx.query_row(
+            "SELECT EXISTS(SELECT 1 FROM books WHERE id=?1)
+             OR EXISTS(SELECT 1 FROM shelf WHERE book=?1 AND remote_meta IS NOT NULL)",
+            [id],
+            |r| r.get(0),
+        )?;
+        ensure!(available, "未找到书籍");
+        tx.execute(
+            "INSERT INTO shelf(book,trashed,trash_dirty) VALUES(?1,?2,1)
+             ON CONFLICT(book) DO UPDATE SET trashed=?2,trash_dirty=1,
+             changed=unixepoch('subsec') WHERE trashed<>?2",
+            params![id, trashed],
+        )?;
+        tx.commit()?;
+        Ok(())
+    }
+
+    /// Select modifications after registration. A book discarded before its
+    /// first upload never leaves this device solely to announce its deletion.
+    pub(crate) fn pending_shelf(&self) -> Result<Vec<(String, ShelfEdit)>> {
+        let mut q = self.db.prepare(
+            "SELECT book,title,title_version,title_dirty,trashed,trash_version,trash_dirty
+             FROM shelf WHERE (title_dirty OR trash_dirty) AND
+             (NOT trashed OR remote_meta IS NOT NULL OR book IN (SELECT book FROM uploaded))",
+        )?;
+        let mut rows = q.query([])?;
+        let mut changes = Vec::new();
+        while let Some(row) = rows.next()? {
+            let id: String = row.get(0)?;
+            if row.get::<_, bool>(3)? {
+                changes.push((
+                    id.clone(),
+                    ShelfEdit::Rename {
+                        title: row.get(1)?,
+                        base: row.get(2)?,
+                    },
+                ));
+            }
+            if row.get::<_, bool>(6)? {
+                changes.push((
+                    id,
+                    ShelfEdit::Trash {
+                        trashed: row.get(4)?,
+                        base: row.get(5)?,
+                    },
+                ));
+            }
+        }
+        Ok(changes)
+    }
+
+    /// A newer local edit may arrive during an HTTP request. Acknowledge only
+    /// the exact value sent and keep any newer intent queued on its new base.
+    pub(crate) fn merge_shelf(
+        &self,
+        id: &str,
+        remote: &ShelfState,
+        meta: Option<&Meta>,
+        sent: Option<&ShelfEdit>,
+    ) -> Result<()> {
+        ensure!(remote.valid(), "服务器返回的书架信息无效");
+        if remote == &ShelfState::default() && sent.is_none() {
+            return Ok(());
+        }
+        let tx = self.db.unchecked_transaction()?;
+        tx.execute("INSERT OR IGNORE INTO shelf(book) VALUES(?)", [id])?;
+        let name = if let Some(ShelfEdit::Rename { title, .. }) = sent {
+            Some(title)
+        } else {
+            None
+        };
+        let trash = if let Some(ShelfEdit::Trash { trashed, .. }) = sent {
+            Some(*trashed)
+        } else {
+            None
+        };
+        tx.execute(
+            "UPDATE shelf SET
+                title=CASE WHEN NOT title_dirty OR title=?2 THEN ?3 ELSE title END,
+                title_dirty=CASE WHEN title=?2 THEN 0 ELSE title_dirty END,title_version=?4
+              WHERE book=?1 AND title_version<=?4 AND (NOT title_dirty OR ?2 IS NOT NULL)",
+            params![id, name, remote.title, remote.title_version],
+        )?;
+        tx.execute(
+            "UPDATE shelf SET
+                trashed=CASE WHEN NOT trash_dirty OR trashed=?2 THEN ?3 ELSE trashed END,
+                trash_dirty=CASE WHEN trashed=?2 THEN 0 ELSE trash_dirty END,
+                changed=CASE WHEN trashed<>?3 THEN unixepoch('subsec') ELSE changed END,
+                trash_version=?4
+              WHERE book=?1 AND trash_version<=?4 AND (NOT trash_dirty OR ?2 IS NOT NULL)",
+            params![id, trash, remote.trashed, remote.trash_version],
+        )?;
+        if let Some(meta) = meta {
+            let json = if remote.trashed {
+                Some(serde_json::to_string(meta)?)
+            } else {
+                None
+            };
+            tx.execute(
+                "UPDATE shelf SET remote_meta=? WHERE book=?",
+                params![json, id],
+            )?;
+        }
+        tx.commit()?;
+        Ok(())
+    }
+}

@@ -68,6 +68,7 @@ struct After {
 fn item(row: &PgRow) -> Api<Item> {
     Ok(Item {
         meta: serde_json::from_value(row.try_get("meta")?)?,
+        shelf: serde_json::from_value(row.try_get("shelf")?)?,
         ready: row.try_get("ready")?,
         cursor: row.try_get("cursor_id")?,
         head: Head {
@@ -84,7 +85,18 @@ async fn catalog(State(s): State<Shared>, Query(q): Query<After>) -> Api<Json<Ca
         .await?;
     Ok(Json(Catalog {
         server: s.server.clone(),
-        items: rows.iter().map(item).collect::<Api<_>>()?,
+        shelf_edits: true,
+        items: rows
+            .iter()
+            .map(|row| {
+                let mut entry = item(row)?;
+                // Older clients must not download new files from the trash.
+                if entry.shelf.trashed {
+                    entry.ready = false;
+                }
+                Ok(entry)
+            })
+            .collect::<Api<_>>()?,
     }))
 }
 async fn book(s: &App, id: &str) -> Api<Item> {
@@ -202,6 +214,64 @@ async fn advance(
         Json(reply),
     ))
 }
+async fn edit_shelf(
+    State(s): State<Shared>,
+    Path(id): Path<String>,
+    Json(edit): Json<ShelfEdit>,
+) -> Api<(StatusCode, Json<ShelfState>)> {
+    if !valid_id(&id) || !edit.valid() {
+        return Err(BAD);
+    }
+    let mut tx = s.pool.begin().await?;
+    lock(&mut tx).await?;
+    let row = query("SELECT * FROM books WHERE id=$1")
+        .bind(&id)
+        .fetch_optional(&mut *tx)
+        .await?
+        .ok_or(MISSING)?;
+    let mut shelf = item(&row)?.shelf;
+    let before = shelf.clone();
+    // A retry of the same value is a no-op even if the first response was lost.
+    let conflict = match edit {
+        ShelfEdit::Rename { base, title } if shelf.title.as_ref() != Some(&title) => {
+            if base != shelf.title_version {
+                true
+            } else {
+                shelf.title = Some(title);
+                shelf.title_version += 1;
+                false
+            }
+        }
+        ShelfEdit::Trash { base, trashed } if shelf.trashed != trashed => {
+            if base != shelf.trash_version {
+                true
+            } else {
+                shelf.trashed = trashed;
+                shelf.trash_version += 1;
+                false
+            }
+        }
+        _ => false,
+    };
+    if shelf != before {
+        query("UPDATE books SET shelf=$2 WHERE id=$1")
+            .bind(&id)
+            .bind(serde_json::to_value(&shelf)?)
+            .execute(&mut *tx)
+            .await?;
+        publish(&mut tx, &id).await?;
+    }
+    tx.commit().await?;
+    Ok((
+        if conflict {
+            StatusCode::CONFLICT
+        } else {
+            StatusCode::OK
+        },
+        Json(shelf),
+    ))
+}
+
 async fn list_marks(State(s): State<Shared>, Path(id): Path<String>) -> Api<Json<Vec<Value>>> {
     Ok(Json(
         query_scalar("SELECT body FROM marks WHERE book=$1 ORDER BY mark_id")
@@ -253,13 +323,22 @@ async fn main() -> anyhow::Result<()> {
         .connect(&env::var("DATABASE_URL")?)
         .await?;
     Migrator {
-        migrations: vec![Migration::new(
-            1,
-            "library".into(),
-            MigrationType::Simple,
-            include_str!("../migrations/0001_library.sql").into(),
-            false,
-        )]
+        migrations: vec![
+            Migration::new(
+                1,
+                "library".into(),
+                MigrationType::Simple,
+                include_str!("../migrations/0001_library.sql").into(),
+                false,
+            ),
+            Migration::new(
+                2,
+                "shelf".into(),
+                MigrationType::Simple,
+                include_str!("../migrations/0002_shelf.sql").into(),
+                false,
+            ),
+        ]
         .into(),
         ..Migrator::DEFAULT
     }
@@ -285,6 +364,7 @@ async fn main() -> anyhow::Result<()> {
             "/v1/books/{id}/blocks/{n}",
             get(files::download).put(files::upload),
         )
+        .route("/v1/books/{id}/shelf", put(edit_shelf))
         .route("/v1/books/{id}/progress", put(advance))
         .route("/v1/books/{id}/marks", get(list_marks).put(save_mark))
         .layer(DefaultBodyLimit::max(BLOCK))

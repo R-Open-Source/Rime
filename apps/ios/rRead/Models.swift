@@ -11,6 +11,8 @@ struct Anchor: Codable, Sendable, Hashable {
 struct Book: Identifiable, Decodable, Sendable {
     let id: String
     let title: String
+    let trashed: Bool
+    let cloudOnly: Bool
     let format: String
     let parts: Int
     let position: Anchor
@@ -126,7 +128,9 @@ struct Transfer: Decodable, Sendable {
     let uploaded: Int
     let downloaded: Int
     let conflicts: Int
+    let shelfConflicts: Int
     var summary: String {
+        if shelfConflicts > 0 { return "书架有冲突，已保留服务器上的较新修改" }
         if conflicts > 0 { return "\(conflicts) 本书需要选择续读位置" }
         return "已同步 · 上传 \(uploaded) 本，下载 \(downloaded) 本"
     }
@@ -150,7 +154,7 @@ extension MobileLibrary {
         _ = try importBook(path: url.path)
     }
 
-    func books() throws -> [Book] { try decode([Book].self, listBooks()) }
+    func books() throws -> [Book] { try decode([Book].self, listShelf()) }
     func marks(_ book: Book) throws -> [Bookmark] { try decode([Bookmark].self, bookmarks(id: book.id)) }
     func open(_ book: Book, at anchor: Anchor?, layout: Layout, previous: Reading?) throws -> Reading {
         let current = try decode(Page.self, page(id: book.id, part: anchor?.part, offset: anchor?.offset ?? 0,

@@ -12,6 +12,7 @@ mod art;
 mod flow;
 #[cfg(target_os = "macos")]
 mod mac_menu;
+mod manage;
 mod progress;
 mod search;
 mod sync;
@@ -29,6 +30,7 @@ struct Reading {
 #[derive(Clone)]
 enum Action {
     Pick,
+    Book(manage::Choice),
     Open(String),
     Home,
     Prev,
@@ -60,6 +62,10 @@ enum Action {
 
 struct Reader {
     search: search::Search,
+    name: search::Search,
+    popup: Option<manage::Popup>,
+    undo: Option<String>,
+    hovered: Option<String>,
     art: art::Art,
     appearance: appearance::Appearance,
     shelf_page: usize,
@@ -93,6 +99,10 @@ impl Reader {
         window.focus(&focus, cx);
         let mut r = Self {
             search: Default::default(),
+            name: Default::default(),
+            popup: None,
+            undo: None,
+            hovered: None,
             art: Default::default(),
             appearance: appearance::Appearance::load(&root),
             shelf_page: 0,
@@ -127,6 +137,7 @@ impl Reader {
         r
     }
     fn library(&mut self, paths: Vec<PathBuf>, cx: &mut Context<Self>) {
+        let paths_empty = paths.is_empty();
         let root = self.root.clone();
         self.job(
             cx,
@@ -141,10 +152,14 @@ impl Reader {
                         ));
                     }
                 }
-                Ok((lib.books()?, errors.join("    ")))
+                Ok((lib.inventory()?, errors.join("    ")))
             },
-            |s, (books, err)| {
+            move |s, (books, err)| {
                 s.books = books;
+                if !paths_empty {
+                    s.filter = 0;
+                    s.search = Default::default();
+                }
                 s.notice = err;
                 s.close();
                 s.shelf_page = 0;
@@ -173,6 +188,7 @@ impl Reader {
         }
         self.busy = true;
         self.notice.clear();
+        self.undo = None;
         cx.notify();
         let progress = self.progress.clone();
         let root = self.root.clone();
@@ -220,6 +236,7 @@ impl Reader {
             move || {
                 let lib = Library::open(root)?;
                 let book = lib.book(&id)?;
+                ensure!(!book.trashed, "这本书已移至最近删除");
                 let toc = Arc::new(lib.outline(&book)?);
                 let anchor = toc.open_at(&book, at);
                 let mut page = lib.page(&id, anchor, layout)?;
@@ -276,9 +293,15 @@ impl Reader {
             return;
         }
         let root = self.root.clone();
+        if let Action::Book(choice) = action {
+            self.choose_action(choice, window, cx);
+            return;
+        }
+        if self.popup.is_some() {
+            return;
+        }
         if !matches!(action, Action::Search) {
-            self.search.editing = false;
-            self.search.selected = false;
+            self.search.blur();
         }
         if matches!(action, Action::Mark) {
             self.schedule(cx);
@@ -295,6 +318,9 @@ impl Reader {
             Action::Home => self.library(vec![], cx),
             Action::Open(id) => self.load(id, None, window, cx),
             Action::Filter(n) => {
+                self.hovered = None;
+                self.undo = None;
+                self.notice.clear();
                 self.filter = n;
                 self.shelf_page = 0;
                 self.search = Default::default();
@@ -310,6 +336,7 @@ impl Reader {
                 self.shelf_page = 0;
             }
             Action::Dismiss => {
+                self.undo = None;
                 self.notice.clear();
                 self.sync.status.clear();
             }
@@ -403,7 +430,7 @@ impl Reader {
                             move || {
                                 let l = Library::open(root)?;
                                 l.resolve(&id, local)?;
-                                l.books()
+                                l.inventory()
                             },
                             |s, books| {
                                 s.close();

@@ -6,7 +6,14 @@ impl Library {
     pub fn outline(&self, book: &Book) -> Result<Outline> {
         let entries = self.contents(&book.id)?;
         ensure!(!entries.is_empty(), "找不到书籍目录");
-        Ok(Outline::new(book, entries))
+        // Match a title page using the original import name even after renaming.
+        let mut source = book.clone();
+        source.title =
+            self.db
+                .query_row("SELECT title FROM books WHERE id=?", [&book.id], |r| {
+                    r.get(0)
+                })?;
+        Ok(Outline::new(&source, entries))
     }
 }
 
@@ -122,6 +129,8 @@ mod tests {
     use crate::Location;
     fn outline(names: &[&str]) -> Outline {
         let book = Book {
+            trashed: false,
+            cloud_only: false,
             id: String::new(),
             title: "《春天》".into(),
             format: "epub".into(),

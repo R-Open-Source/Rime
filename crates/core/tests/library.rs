@@ -344,3 +344,47 @@ fn epub_outline_collapses_front_matter_and_keeps_original_section_keys() -> anyh
     assert_eq!(db.contents(&book.id)?.len(), book.parts as usize);
     Ok(())
 }
+#[test]
+fn shelf_edits_survive_restart_without_changing_input_or_book_identity() -> anyhow::Result<()> {
+    let tmp = tempfile::tempdir()?;
+    let file = tmp.path().join("《河畔》精校.txt");
+    fs::write(
+        &file,
+        "第一章 相遇\n小路上开着花。\n第二章 告别\n你好吗？\n",
+    )?;
+    let root = tmp.path().join("books");
+    let mut lib = Library::open(&root)?;
+    let book = lib.import(&file)?;
+    let id = &book.id;
+    let location = Location { part: 1, offset: 0 };
+    lib.record_position(id, location, 0.68, true)?;
+    lib.toggle_mark(id, location, "一朵花")?;
+    for invalid in ["  ", "书\n名", "坏\u{0}名", &"字".repeat(251)] {
+        assert!(lib.rename_book(id, invalid).is_err());
+        assert_eq!(lib.book(id)?.title, book.title);
+    }
+    assert!(lib.set_trashed("missing", true).is_err());
+    lib.rename_book(id, "  河畔🌸  ")?;
+    lib.set_trashed(id, true)?;
+    lib.set_trashed(id, true)?;
+    assert!(lib.books()?.is_empty());
+    assert!(lib.rename_book(id, "需要先恢复").is_err());
+    drop(lib);
+    let mut lib = Library::open(root)?;
+    assert_eq!(lib.inventory()?.len(), 1);
+    assert!(lib.inventory()?[0].trashed);
+    lib.set_trashed(id, false)?;
+    let restored = &lib.books()?[0];
+    assert_eq!(restored.position, location);
+    assert_eq!(restored.mark_count, 1);
+    assert_eq!(restored.title, "河畔🌸");
+    assert_eq!(restored.progress, 0.68);
+    assert_eq!(&sha_file(&file)?, id);
+    assert_eq!(&sha_file(&lib.original(id)?)?, id);
+    lib.set_trashed(id, true)?;
+    let reimported = lib.import(&file)?;
+    assert!(!reimported.trashed);
+    assert_eq!(reimported.title, restored.title);
+    assert_eq!(lib.inventory()?.len(), 1);
+    Ok(())
+}

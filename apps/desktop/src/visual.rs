@@ -119,6 +119,9 @@ pub(super) fn run(dest: Option<PathBuf>) -> Result<()> {
         }
         check_gradient(&image, edge)?;
         println!("{name}: {}x{} gradient OK", image.width(), image.height());
+        if name == "shelf-dark" {
+            check_book_controls(&mut cx, window, &db, &id, dest.as_deref())?;
+        }
     }
     check_scrolling(&mut cx, window, &mut db, tmp.path(), dest.as_deref())
 }
@@ -385,5 +388,170 @@ fn check_scrolling(
     println!(
         "Native wheel and touchpad, independent outline, reflow, keyboard, forward/back chapter changes, mark and reopen OK"
     );
+    Ok(())
+}
+
+/// Send real pointer and keyboard events through GPUI. These positions are in
+/// logical pixels in the fixed 1080 x 760 regression window.
+fn check_book_controls(
+    cx: &mut HeadlessAppContext,
+    window: WindowHandle<Reader>,
+    db: &Library,
+    id: &str,
+    dest: Option<&Path>,
+) -> Result<()> {
+    let paint = |cx: &mut HeadlessAppContext| -> Result<()> {
+        for _ in 0..3 {
+            cx.run_until_parked();
+            cx.update_window(window.into(), |_, w, cx| {
+                let _ = w.draw(cx);
+            })?;
+        }
+        Ok(())
+    };
+    let capture = |cx: &mut HeadlessAppContext, name: &str| -> Result<()> {
+        if let Some(dir) = dest {
+            cx.capture_screenshot(window.into())?
+                .save(dir.join(format!("{name}.png")))?;
+        }
+        Ok(())
+    };
+    let click = |cx: &mut HeadlessAppContext, x: f32, y: f32, button: MouseButton| -> Result<()> {
+        cx.update_window(window.into(), |_, w, cx| {
+            let position = point(px(x), px(y));
+            w.simulate_mouse_move(position, cx);
+            w.dispatch_event(
+                MouseDownEvent {
+                    position,
+                    button,
+                    click_count: 1,
+                    first_mouse: false,
+                    modifiers: Default::default(),
+                }
+                .to_platform_input(),
+                cx,
+            );
+            w.dispatch_event(
+                MouseUpEvent {
+                    position,
+                    button,
+                    click_count: 1,
+                    modifiers: Default::default(),
+                }
+                .to_platform_input(),
+                cx,
+            );
+        })?;
+        paint(cx)
+    };
+    let key = |cx: &mut HeadlessAppContext, text: &'static str| -> Result<()> {
+        cx.update_window(window.into(), |_, w, cx| {
+            w.dispatch_event(
+                KeyDownEvent {
+                    keystroke: Keystroke::parse(text).unwrap(),
+                    is_held: false,
+                    prefer_character_input: false,
+                }
+                .to_platform_input(),
+                cx,
+            );
+        })?;
+        paint(cx)
+    };
+    let panel = |cx: &HeadlessAppContext| -> Result<&'static str> {
+        window.read_with(cx, |s, _| {
+            if s.reading.is_some() {
+                return "reader";
+            }
+            match s.popup.as_ref().map(|p| &p.panel) {
+                None => "shelf",
+                Some(manage::Panel::Menu { .. }) => "menu",
+                Some(manage::Panel::Rename) => "rename",
+                Some(manage::Panel::Remove) => "remove",
+            }
+        })
+    };
+    let name = "《末班渡船》校订本 · 第一卷";
+    let original = db.book(id)?;
+    click(cx, 367., 589., MouseButton::Left)?;
+    capture(cx, "actions")?;
+    ensure!(panel(cx)? == "menu", "More button routed to {}", panel(cx)?);
+    click(cx, 422., 486., MouseButton::Left)?;
+    capture(cx, "title-edit")?;
+    ensure!(panel(cx)? == "rename", "Menu item routed to {}", panel(cx)?);
+    window.update(cx, |s, w, cx| {
+        s.replace_and_mark_text_in_range(None, "mo", Some(2..2), w, cx);
+        s.replace_text_in_range(None, name, w, cx);
+    })?;
+    paint(cx)?;
+    capture(cx, "name")?;
+    key(cx, "enter")?;
+    ensure!(db.book(id)?.title == name, "Enter did not save the title");
+    click(cx, 296., 389., MouseButton::Right)?;
+    ensure!(panel(cx)? == "menu", "Right click missed the menu");
+    key(cx, "f2")?;
+    ensure!(panel(cx)? == "rename", "F2 missed the rename input");
+    capture(cx, "rename")?;
+    key(cx, "escape")?;
+    ensure!(
+        panel(cx)? == "shelf" && db.book(id)?.title == name,
+        "Escape should cancel"
+    );
+    click(cx, 1021., 103., MouseButton::Left)?;
+    ensure!(panel(cx)? == "menu", "Feature action missed the menu");
+    key(cx, "delete")?;
+    capture(cx, "delete")?;
+    ensure!(
+        panel(cx)? == "remove" && !db.book(id)?.trashed,
+        "Must confirm removal"
+    );
+    key(cx, "escape")?;
+    ensure!(!db.book(id)?.trashed, "Cancel changed the library");
+    click(cx, 92., 359., MouseButton::Right)?;
+    ensure!(panel(cx)? == "menu", "Recent entry has no context menu");
+    key(cx, "delete")?;
+    key(cx, "enter")?;
+    ensure!(
+        db.book(id)?.trashed && db.books()?.len() == 2,
+        "Removal failed"
+    );
+    capture(cx, "removed")?;
+    click(cx, 578., 718., MouseButton::Left)?;
+    ensure!(!db.book(id)?.trashed, "Undo did not restore the book");
+    click(cx, 307., 392., MouseButton::Right)?;
+    key(cx, "delete")?;
+    click(cx, 675., 446., MouseButton::Left)?;
+    ensure!(
+        db.book(id)?.trashed,
+        "Explicit trash confirmation did not work"
+    );
+    click(cx, 103., 269., MouseButton::Left)?;
+    capture(cx, "trash")?;
+    ensure!(
+        window.read_with(cx, |s, _| s.filter == 4)?,
+        "Bin was not opened"
+    );
+    click(cx, 1008., 198., MouseButton::Left)?;
+    ensure!(!db.book(id)?.trashed, "Restore button missed");
+    click(cx, 1029., 305., MouseButton::Left)?;
+    capture(cx, "list")?;
+    click(cx, 1029., 382., MouseButton::Left)?;
+    ensure!(panel(cx)? == "menu", "List action missed the menu");
+    key(cx, "enter")?;
+    capture(cx, "rename-list")?;
+    ensure!(panel(cx)? == "rename", "List rename failed");
+    click(cx, 397., 418., MouseButton::Left)?;
+    paint(cx)?;
+    click(cx, 712., 461., MouseButton::Left)?;
+    let restored = db.book(id)?;
+    ensure!(
+        restored.title == original.title
+            && restored.position == original.position
+            && restored.mark_count == original.mark_count,
+        "Shelf action changed the original identity or position"
+    );
+    window.update(cx, |s, w, cx| s.perform(Action::List(false), w, cx))?;
+    paint(cx)?;
+    println!("GPUI: more button, right click, IME, rename, cancel, trash and restore verified");
     Ok(())
 }

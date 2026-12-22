@@ -33,7 +33,14 @@ struct BridgeCheck {
             let restored = try reopened.books()[0]
             let marked = try reopened.marks(restored)
             precondition(restored.position == at && restored.markCount == 1 && marked.first?.position == at)
-            print("Swift imported a story, read the table of contents, moved, marked and reopened.")
+            try reopened.renameBook(id: id, title: "  渡船与月亮🌙  ")
+            try reopened.setTrashed(id: id, trashed: true)
+            let bin = try MobileLibrary(root: folder.path).books()
+            precondition(bin.count == 1 && bin[0].title == "渡船与月亮🌙" && bin[0].trashed && !bin[0].cloudOnly)
+            try reopened.setTrashed(id: id, trashed: false)
+            let result = try reopened.books()[0]
+            precondition(!result.trashed && result.position == at && result.markCount == 1 && result.id == id)
+            print("Swift import, chapter, mark, rename, trash, restart and restore passed.")
         }
     }
 }

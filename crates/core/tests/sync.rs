@@ -165,6 +165,65 @@ fn two_devices() -> anyhow::Result<()> {
     b.send_reading(&cfg, &comic.id)?;
     assert_eq!(a.sync(&cfg)?.received_bytes, 0);
     assert_eq!(a.book(&comic.id)?.position, pos(2));
+    // Rename and position are independent. Keep bookmarks and do not re-upload
+    // a byte of book content, including when restoring the same local copy.
+    a.rename_book(id, "  清晨的海边  ")?;
+    b.save(id, pos(1))?;
+    b.sync(&cfg)?;
+    assert_eq!(a.sync(&cfg)?.sent_bytes, 0);
+    assert_eq!(a.book(id)?.position, pos(1));
+    b.sync(&cfg)?;
+    assert_eq!(b.book(id)?.title, "清晨的海边");
+    assert_eq!(b.marks(id)?[0].position, latest);
+    b.set_trashed(id, true)?;
+    assert_eq!(b.sync(&cfg)?.sent_bytes, 0);
+    a.sync(&cfg)?;
+    assert!(a.books()?.iter().all(|book| book.id != *id));
+    assert!(
+        a.inventory()?
+            .iter()
+            .any(|book| book.id == *id && book.trashed)
+    );
+    assert_eq!(sha_file(&a.original(id)?)?, *id);
+    // A fresh device lists a trashed book without downloading the original.
+    let mut c = Library::open(root.path().join("c"))?;
+    c.sync(&cfg)?;
+    assert!(
+        c.inventory()?
+            .iter()
+            .any(|book| book.id == *id && book.trashed && book.cloud_only)
+    );
+    assert!(!c.original(id)?.exists());
+    c.set_trashed(id, false)?;
+    assert_eq!(c.sync(&cfg)?.downloaded, 1);
+    assert_eq!(sha_file(&c.original(id)?)?, *id);
+    assert_eq!(c.book(id)?.title, "清晨的海边");
+    assert_eq!(c.marks(id)?[0].position, latest);
+    assert_eq!(b.sync(&cfg)?.received_bytes, 0);
+    assert!(!b.book(id)?.trashed);
+    assert_eq!(b.book(id)?.position, pos(1));
+    // A stale retry may never resurrect a deletion or overwrite a later name.
+    a.sync(&cfg)?;
+    b.rename_book(id, "先同步的标题")?;
+    a.rename_book(id, "另一端的旧标题")?;
+    b.sync(&cfg)?;
+    assert_eq!(a.sync(&cfg)?.shelf_conflicts, 1);
+    assert_eq!(a.book(id)?.title, "先同步的标题");
+    c.set_trashed(id, true)?;
+    b.set_trashed(id, true)?;
+    b.sync(&cfg)?;
+    b.set_trashed(id, false)?;
+    b.sync(&cfg)?;
+    assert_eq!(c.sync(&cfg)?.shelf_conflicts, 1);
+    assert!(!c.book(id)?.trashed);
+    assert_eq!(c.sync(&cfg)?.shelf_conflicts, 0);
+    let new_file = root.path().join("从未上传.txt");
+    fs::write(&new_file, "丢弃的文件应留在本机")?;
+    let unpublished = c.import(&new_file)?;
+    c.set_trashed(&unpublished.id, true)?;
+    assert_eq!(c.sync(&cfg)?.uploaded, 0);
+    b.sync(&cfg)?;
+    assert_eq!(b.inventory()?.len(), 2);
     assert!(
         a.sync(&SyncConfig {
             server: cfg.server,

@@ -45,12 +45,15 @@ def library(container):
         check(connection.execute("PRAGMA quick_check").fetchone() == ("ok",), "Library is corrupt")
         books = connection.execute("SELECT id,part,off FROM books ORDER BY id").fetchall()
         marks = connection.execute("SELECT book,part,off FROM marks WHERE deleted=0 ORDER BY book").fetchall()
+        titles = connection.execute("SELECT book,title,trashed FROM shelf WHERE title IS NOT NULL").fetchall()
+    check(len(titles) == 1 and titles[0][1].lower() == "ferry" and titles[0][2] == 0,
+          "Renamed title or restore lost")
     check(len(books) == 3, "Unexpected library size")
     check(len(marks) == 1 and marks[0] in books and marks[0][1:] == (1, 0), "Bookmark or progress lost")
     for digest, _, _ in books:
         doc = (root / "originals" / digest).read_bytes()
         check(hashlib.sha256(doc).hexdigest() == digest, "Original changed")
-    print(json.dumps([books, marks]))
+    print(json.dumps([books, marks, titles]))
 
 
 def screens(directory, output, model):

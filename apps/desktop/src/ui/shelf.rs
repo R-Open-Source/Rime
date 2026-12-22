@@ -137,7 +137,7 @@ fn nav_item(
         ))
 }
 impl Reader {
-    fn cover(&self, b: &Book, w: f32) -> Div {
+    pub(super) fn cover(&self, b: &Book, w: f32) -> Div {
         let actual = self.art.images.get(&b.id).cloned();
         let name = actual.is_none().then_some(b.title.as_str());
         jacket(actual.unwrap_or_else(|| art::stock(art_number(b))), name, w)
@@ -168,6 +168,7 @@ impl Reader {
             ("book", "小说"),
             ("comic", "漫画"),
             ("bookmark", "有书签"),
+            ("trash", "最近删除"),
         ]
         .iter()
         .enumerate()
@@ -186,7 +187,7 @@ impl Reader {
         let recent: Vec<_> = self
             .books
             .iter()
-            .filter(|b| b.dirty || b.revision > 0)
+            .filter(|b| !b.trashed && (b.dirty || b.revision > 0))
             .take(3)
             .collect();
         if !recent.is_empty() {
@@ -198,7 +199,7 @@ impl Reader {
                 .child(title("最近阅读", 12., p.faint).ml(px(12.)).mb(px(10.)));
             for (i, b) in recent.into_iter().enumerate() {
                 history = history.child(
-                    afford(("recent", i), Action::Open(b.id.clone()), cx)
+                    self.book_target(afford(("recent", i), Action::Open(b.id.clone()), cx), b, cx)
                         .rounded(px(9.))
                         .p_2()
                         .gap(px(11.))
@@ -264,6 +265,9 @@ impl Reader {
     }
 }
 fn in_group(filter: u8, b: &Book) -> bool {
+    if filter == 4 || b.trashed {
+        return filter == 4 && b.trashed;
+    }
     match filter {
         1 => !b.comic(),
         2 => b.comic(),
@@ -273,7 +277,7 @@ fn in_group(filter: u8, b: &Book) -> bool {
 }
 impl Reader {
     fn toolbar(&self, width: f32, p: Palette, cx: &mut Context<Self>) -> Div {
-        let group = ["全部书籍", "小说", "漫画", "有书签"][self.filter as usize];
+        let group = ["全部书籍", "小说", "漫画", "有书签", "最近删除"][self.filter as usize];
         let mut bar = row()
             .w_full()
             .h(px(64.))
@@ -299,42 +303,25 @@ impl Reader {
                 p.field
             }))
             .child(glyph("search", 16., p.faint));
-        let mut area = row().relative().flex_1().min_w_0().h_full();
-        if self.search.editing {
-            let entity = cx.entity();
-            let focus = self.focus.clone();
-            area = area.child(
-                canvas(
-                    |_, _, _| (),
-                    move |bounds, _, window, cx| {
-                        window.handle_input(&focus, ElementInputHandler::new(bounds, entity), cx);
-                    },
-                )
-                .absolute()
-                .inset_0(),
-            );
-        }
         let hint = self.search.value.is_empty();
-        let text = if hint {
-            "搜索书名".to_string()
+        search = if self.search.editing {
+            search.child(self.edit_line(&self.search, 13., "搜索书名", p, cx))
         } else {
-            self.search.value.clone()
-        };
-        if self.search.editing && hint {
-            area = area.child(div().bg(rgb(p.accent)).h(px(16.)).w(px(1.5)))
-        }
-        area = area.child(
-            label(text, 13., if hint { p.faint } else { p.ink })
+            search.child(
+                label(
+                    if hint {
+                        "搜索书名".to_string()
+                    } else {
+                        self.search.value.clone()
+                    },
+                    13.,
+                    if hint { p.faint } else { p.ink },
+                )
                 .min_w_0()
-                .truncate()
-                .when(self.search.selected && self.search.editing, |d| {
-                    d.bg(rgb(p.active))
-                }),
-        );
-        if self.search.editing && !hint && !self.search.selected {
-            area = area.child(div().bg(rgb(p.accent)).h(px(16.)).w(px(1.5)))
-        }
-        search = search.child(area);
+                .flex_1()
+                .truncate(),
+            )
+        };
         if !hint {
             search = search.child(
                 row()
@@ -357,6 +344,12 @@ impl Reader {
                 p,
                 cx,
             ));
+        }
+        if !self.appearance.sidebar
+            && self.filter != 4
+            && self.books.iter().any(|book| book.trashed)
+        {
+            bar = bar.child(tool("trash", Action::Filter(4), false, p, cx));
         }
         bar.child(search)
             .child(btn("导入", "add", Action::Pick, true, p, cx))
@@ -381,7 +374,11 @@ impl Reader {
                     .mt_6()
                     .gap_3()
                     .child(btn("选择文件", "add", Action::Pick, true, p, cx))
-                    .child(btn("同步书库", "sync", Action::Sync, false, p, cx)),
+                    .child(if self.books.iter().any(|b| b.trashed) {
+                        btn("最近删除", "trash", Action::Filter(4), false, p, cx)
+                    } else {
+                        btn("同步书库", "sync", Action::Sync, false, p, cx)
+                    }),
             )
     }
     fn feature(&self, b: &Book, width: f32, p: Palette, cx: &mut Context<Self>) -> Stateful<Div> {
@@ -390,7 +387,8 @@ impl Reader {
         let background = [0x0c2b45, 0x752819, 0x123b37][number];
         let cover = art::stock(number);
         let wide = width > 630.;
-        let mut stage = afford("continue", Action::Open(b.id.clone()), cx)
+        let mut stage = self
+            .book_target(afford("continue", Action::Open(b.id.clone()), cx), b, cx)
             .relative()
             .h(px(192.))
             .w_full()
@@ -431,6 +429,12 @@ impl Reader {
                 .when(i<2,|s|s.top_0()).when(i>=2,|s|s.bottom_0())
                 .when(i%2==0,|s|s.left_0()).when(i%2==1,|s|s.right_0()));
         }
+        stage = stage.child(
+            self.more(b, "feature-actions", true, p, cx)
+                .absolute()
+                .top(px(14.))
+                .right(px(14.)),
+        );
         let title_width = (width * 0.53).clamp(160., 480.);
         let text = if b.conflict.is_some() {
             "选择进度"
@@ -533,28 +537,34 @@ impl Reader {
         } else {
             format!("{}   ·   未读", b.format.to_uppercase())
         };
-        afford(("tile", index), Action::Open(b.id.clone()), cx)
-            .flex_col()
-            .items_start()
-            .w(px(w))
-            .flex_none()
-            .hover(|s| s.opacity(0.86))
-            .child(self.cover(b, w))
-            .child(
-                title(b.title.clone(), 14., p.ink)
-                    .w_full()
-                    .truncate()
-                    .mt(px(13.)),
-            )
-            .child(
-                row()
-                    .gap(px(6.))
-                    .mt(px(2.))
-                    .child(label(info, 12., p.faint).truncate())
-                    .when(b.mark_count > 0, |s| {
-                        s.child(glyph("marked", 13., p.accent))
-                    }),
-            )
+        self.book_target(
+            afford(("tile", index), Action::Open(b.id.clone()), cx),
+            b,
+            cx,
+        )
+        .flex_col()
+        .items_start()
+        .w(px(w))
+        .flex_none()
+        .hover(|s| s.opacity(0.86))
+        .child(self.cover(b, w))
+        .child(
+            title(b.title.clone(), 14., p.ink)
+                .w_full()
+                .truncate()
+                .mt(px(13.)),
+        )
+        .child(
+            row()
+                .w_full()
+                .gap(px(4.))
+                .child(label(info, 12., p.faint).min_w_0().truncate())
+                .when(b.mark_count > 0, |s| {
+                    s.child(glyph("marked", 13., p.accent))
+                })
+                .child(div().flex_1())
+                .child(self.more(b, ("tile-actions", index), false, p, cx)),
+        )
     }
     fn list_item(
         &self,
@@ -568,34 +578,74 @@ impl Reader {
         } else {
             format!("{:.1} MiB", b.bytes as f64 / 1048576.)
         };
-        afford(("row", index), Action::Open(b.id.clone()), cx)
+        self.book_target(
+            afford(("row", index), Action::Open(b.id.clone()), cx),
+            b,
+            cx,
+        )
+        .w_full()
+        .rounded(px(10.))
+        .py_3()
+        .px_2()
+        .gap_4()
+        .hover(move |s| s.bg(rgb(p.field)))
+        .child(self.cover(b, 43.))
+        .child(
+            col()
+                .flex_1()
+                .min_w_0()
+                .gap(px(3.))
+                .child(title(b.title.clone(), 15., p.ink).truncate())
+                .child(label(
+                    format!("{}     {size}", b.format.to_uppercase()),
+                    12.,
+                    p.faint,
+                )),
+        )
+        .child(
+            col()
+                .w(px(134.))
+                .gap_2()
+                .child(label(reading_pos(b), 12., p.muted).truncate())
+                .child(meter(progress(b), p.accent, p.rule)),
+        )
+        .child(self.more(b, ("row-actions", index), false, p, cx))
+    }
+    fn trashed_item(&self, b: &Book, index: usize, p: Palette, cx: &mut Context<Self>) -> Div {
+        let info = if b.cloud_only {
+            "恢复时从同步服务器下载".to_string()
+        } else {
+            format!("{}   ·   {} 个书签", b.format.to_uppercase(), b.mark_count)
+        };
+        row()
             .w_full()
-            .rounded(px(10.))
             .py_3()
             .px_2()
             .gap_4()
-            .hover(move |s| s.bg(rgb(p.field)))
             .child(self.cover(b, 43.))
             .child(
                 col()
                     .flex_1()
                     .min_w_0()
-                    .gap(px(3.))
+                    .gap_1()
                     .child(title(b.title.clone(), 15., p.ink).truncate())
-                    .child(label(
-                        format!("{}     {size}", b.format.to_uppercase()),
-                        12.,
-                        p.faint,
-                    )),
+                    .child(label(info, 12., p.faint).truncate()),
             )
             .child(
-                col()
-                    .w(px(134.))
-                    .gap_2()
-                    .child(label(reading_pos(b), 12., p.muted).truncate())
-                    .child(meter(progress(b), p.accent, p.rule)),
+                afford(
+                    ("restore", index),
+                    Action::Book(manage::Choice::Restore(b.id.clone())),
+                    cx,
+                )
+                .gap_2()
+                .rounded(px(9.))
+                .px(px(13.))
+                .h(px(34.))
+                .bg(rgb(p.field))
+                .hover(move |d| d.bg(rgb(p.active)))
+                .child(glyph("restore", 16., p.accent))
+                .child(title("恢复", 13., p.accent)),
             )
-            .child(glyph("right", 16., p.faint))
     }
     pub(super) fn shelf(&mut self, frame: f32, p: Palette, cx: &mut Context<Self>) -> Div {
         let width = frame - if self.appearance.sidebar { SIDE } else { 0. };
@@ -612,7 +662,7 @@ impl Reader {
         if self.appearance.reverse {
             items.reverse();
         }
-        let limit = if self.appearance.list {
+        let limit = if self.appearance.list || self.filter == 4 {
             24
         } else {
             columns * 4
@@ -628,10 +678,10 @@ impl Reader {
             .chain(
                 self.books
                     .iter()
-                    .filter(|b| b.revision != 0 || b.dirty)
+                    .filter(|b| !b.trashed && (b.revision != 0 || b.dirty))
                     .take(3),
             )
-            .filter(|b| b.format != "txt")
+            .filter(|b| !b.cloud_only && b.format != "txt")
             .map(|b| b.id.clone())
             .collect();
         self.request_covers(need, cx);
@@ -657,7 +707,7 @@ impl Reader {
                     .child(btn("确认同步", "", Action::Accept, true, p, cx)),
             );
         }
-        if self.books.is_empty() && self.filter == 0 && q.is_empty() {
+        if self.books.iter().all(|b| b.trashed) && self.filter == 0 && q.is_empty() {
             main = main.child(self.empty_shelf(width, p, cx));
         } else {
             let mut body = div()
@@ -674,8 +724,8 @@ impl Reader {
                 && let Some(b) = self
                     .books
                     .iter()
-                    .find(|b| b.revision > 0 || b.dirty)
-                    .or_else(|| self.books.first())
+                    .find(|b| !b.trashed && (b.revision > 0 || b.dirty))
+                    .or_else(|| self.books.iter().find(|b| !b.trashed))
             {
                 body = body
                     .child(self.feature(b, usable, p, cx))
@@ -701,6 +751,7 @@ impl Reader {
                     1 => "小说",
                     2 => "漫画",
                     3 => "有书签的书",
+                    4 => "已移除的书籍",
                     _ => "我的书架",
                 }
             };
@@ -713,31 +764,38 @@ impl Reader {
                         13.,
                         p.faint,
                     )))
-                    .child(
-                        row()
-                            .gap_3()
-                            .child(
-                                afford("sort", Action::Reverse, cx)
-                                    .p_1()
-                                    .gap_1()
-                                    .child(label(
-                                        if self.appearance.reverse {
-                                            "最早阅读"
-                                        } else {
-                                            "最近阅读"
-                                        },
-                                        12.,
-                                        p.muted,
-                                    ))
-                                    .child(glyph("sort", 16., p.muted)),
-                            )
-                            .child(modes),
-                    ),
+                    .when(self.filter != 4, |d| {
+                        d.child(
+                            row()
+                                .gap_3()
+                                .child(
+                                    afford("sort", Action::Reverse, cx)
+                                        .p_1()
+                                        .gap_1()
+                                        .child(label(
+                                            if self.appearance.reverse {
+                                                "最早阅读"
+                                            } else {
+                                                "最近阅读"
+                                            },
+                                            12.,
+                                            p.muted,
+                                        ))
+                                        .child(glyph("sort", 16., p.muted)),
+                                )
+                                .child(modes),
+                        )
+                    })
+                    .when(self.filter == 4, |d| {
+                        d.child(btn("返回书架", "back", Action::Filter(0), false, p, cx))
+                    }),
             );
             if items.is_empty() {
                 body = body.child(
                     label(
-                        if q.is_empty() {
+                        if q.is_empty() && self.filter == 4 {
+                            "最近删除为空"
+                        } else if q.is_empty() {
                             "这个分类下还没有书"
                         } else {
                             "没有找到匹配的书名"
@@ -748,7 +806,21 @@ impl Reader {
                     .mt_10(),
                 );
             }
-            if self.appearance.list {
+            if self.filter == 4 {
+                if !items.is_empty() {
+                    body = body.child(
+                        label(
+                            "书签和进度已保留。恢复后，已连接的设备会在同步时重新显示这本书。",
+                            13.,
+                            p.muted,
+                        )
+                        .mb_3(),
+                    );
+                }
+                for &i in items {
+                    body = body.child(self.trashed_item(&self.books[i], i, p, cx));
+                }
+            } else if self.appearance.list {
                 for &i in items {
                     body = body.child(self.list_item(&self.books[i], i, p, cx));
                 }

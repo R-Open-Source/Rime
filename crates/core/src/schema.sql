@@ -25,3 +25,13 @@ CREATE TABLE IF NOT EXISTS views(
   book TEXT PRIMARY KEY REFERENCES books(id), part INTEGER NOT NULL, off INTEGER NOT NULL,
   fraction REAL NOT NULL CHECK(fraction BETWEEN 0 AND 1)
 );
+
+-- One row per edited or remotely trashed book. A new device can restore a
+-- remote entry without first downloading every discarded comic.
+CREATE TABLE IF NOT EXISTS shelf(
+  book TEXT PRIMARY KEY,
+  title TEXT, title_version INTEGER NOT NULL DEFAULT 0, title_dirty INTEGER NOT NULL DEFAULT 0,
+  trashed INTEGER NOT NULL DEFAULT 0, trash_version INTEGER NOT NULL DEFAULT 0,
+  trash_dirty INTEGER NOT NULL DEFAULT 0, remote_meta TEXT,
+  changed REAL NOT NULL DEFAULT(unixepoch('subsec'))
+);

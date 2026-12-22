@@ -43,7 +43,11 @@ private struct RootView: View {
                     HStack {
                         Text(store.notice).font(.callout).foregroundStyle(.secondary)
                         Spacer()
-                        Button("关闭") { store.notice = "" }
+                        if let book = store.recentlyRemoved {
+                            Button("撤销") { store.setTrashed(book, false) }
+                                .accessibilityIdentifier("undo-trash")
+                        }
+                        Button("关闭") { store.notice = ""; store.recentlyRemoved = nil }
                     }
                     .padding(.horizontal, 20)
                 }
@@ -69,7 +73,7 @@ private struct RootView: View {
             Button("取消", role: .cancel) { store.confirm(false) }
             Button("确认同步") { store.confirm(true) }
         } message: {
-            Text("将上传原件、书签与阅读位置，并下载此服务器上的书籍。连接仅在本次使用期间保留。\n\(store.pendingServer ?? "")")
+            Text("将同步原件、书名、书签、阅读位置和删除或恢复操作。连接仅在本次使用期间保留。\n\(store.pendingServer ?? "")")
         }
         .sheet(isPresented: $about) { AboutReader() }
         .sheet(isPresented: $panel) {
@@ -171,11 +175,12 @@ private struct AboutReader: View {
             List {
                 Section("开始阅读") {
                     Text("点书架右上角的加号，从「文件」导入自己的 TXT、可重排 EPUB、CBZ 或图片 ZIP。rRead 不提供书源或公共书库。")
+                    Text("点书籍旁的更多按钮或长按封面，可修改书名或删除。删除后可在「最近删除」中恢复。改名、删除和恢复会在同步时应用到其他设备，不改写导入时选择的文件。")
                     Text("阅读时左右滑动翻页。点目录跳转章节或书签，点书签图标保存或移除当前位置。")
                 }
                 Section("隐私与数据") {
                     Text("书籍、阅读进度和书签默认保存在本机。无广告、跟踪或第三方统计。系统备份由设备设置决定。")
-                    Text("同步可选。点云朵，选择自己服务器的 JSON 配置。确认后会上传整个书库，包含原件、书名、书签和进度，也会下载该服务器上的书。请仅使用你信任的服务器。")
+                    Text("同步可选。点云朵，选择自己服务器的 JSON 配置。确认后会上传整个书库，包含原件、书名、书签、进度与最近删除状态，也会下载该服务器上的书。请仅使用你信任的服务器。")
                     Text("在同步菜单点「断开连接」可停止后续同步。令牌仅供本次运行使用。断开或删除 App 不会清除服务器上的数据。")
                     Link("完整隐私政策", destination: URL(string: "\(project)/blob/main/docs/privacy.md")!)
                 }

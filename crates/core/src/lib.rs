@@ -3,6 +3,7 @@ mod formats;
 mod outline;
 pub use outline::Outline;
 mod pages;
+mod shelf;
 mod sync;
 use anyhow::{Context, Result, ensure};
 pub use pages::{Layout, Page};
@@ -18,12 +19,16 @@ use std::{
 pub use sync::{SyncConfig, SyncReport};
 use uuid::Uuid;
 
-pub use rread_protocol::{BLOCK, Location};
+pub use rread_protocol::{BLOCK, Location, valid_title};
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Book {
     pub id: String,
     pub title: String,
+    #[serde(default)]
+    pub trashed: bool,
+    #[serde(default)]
+    pub cloud_only: bool,
     pub format: String,
     pub bytes: u64,
     pub parts: u32,
@@ -51,10 +56,11 @@ pub struct Library {
     db: Connection,
     root: PathBuf,
 }
-const FIELDS: &str = "id,title,format,bytes,parts,part,off,revision,dirty,remote_part,remote_off,
+const FIELDS: &str = "id,COALESCE((SELECT title FROM shelf WHERE book=books.id),title),format,bytes,parts,part,off,revision,dirty,remote_part,remote_off,
  (SELECT count(*) FROM marks WHERE book=books.id AND NOT deleted),
  (SELECT label FROM sections WHERE book=books.id AND n=books.part),
- (SELECT fraction FROM views WHERE book=books.id AND part=books.part AND off=books.off)";
+ (SELECT fraction FROM views WHERE book=books.id AND part=books.part AND off=books.off),
+ EXISTS(SELECT 1 FROM shelf WHERE book=books.id AND trashed)";
 fn read_book(r: &rusqlite::Row<'_>) -> rusqlite::Result<Book> {
     let other: Option<u32> = r.get(9)?;
     let format: String = r.get(2)?;
@@ -73,6 +79,8 @@ fn read_book(r: &rusqlite::Row<'_>) -> rusqlite::Result<Book> {
     Ok(Book {
         id: r.get(0)?,
         title: r.get(1)?,
+        trashed: r.get(14)?,
+        cloud_only: false,
         format,
         bytes: r.get::<_, i64>(3)? as u64,
         parts,
@@ -109,7 +117,7 @@ impl Library {
     }
     pub fn books(&self) -> Result<Vec<Book>> {
         let mut q = self.db.prepare(&format!(
-            "SELECT {FIELDS} FROM books ORDER BY touched DESC,rowid DESC"
+            "SELECT {FIELDS} FROM books WHERE NOT EXISTS(SELECT 1 FROM shelf WHERE book=books.id AND trashed) ORDER BY touched DESC,rowid DESC"
         ))?;
         Ok(q.query_map([], read_book)?
             .collect::<rusqlite::Result<_>>()?)
@@ -172,7 +180,12 @@ impl Library {
         }
         temp.as_file().sync_all()?;
         let id = format!("{:x}", hasher.finalize());
-        self.adopt(&id, &title, &ext, temp.path())
+        let book = self.adopt(&id, &title, &ext, temp.path())?;
+        if book.trashed {
+            self.set_trashed(&id, false)?;
+            return self.book(&id);
+        }
+        Ok(book)
     }
     fn adopt(&mut self, id: &str, title: &str, ext: &str, path: &Path) -> Result<Book> {
         let target = self.original(id)?;

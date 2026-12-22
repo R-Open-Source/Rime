@@ -1,6 +1,7 @@
 use super::*;
 use icons::glyph;
 mod icons;
+mod manage_book;
 mod reading;
 mod shelf;
 
@@ -181,11 +182,11 @@ impl Render for Reader {
             .when(!cfg!(target_os = "linux"), |d| {
                 d.font_family(".SystemUIFont")
             })
-            .on_drop(
-                cx.listener(|s, paths: &ExternalPaths, _, cx| {
+            .on_drop(cx.listener(|s, paths: &ExternalPaths, _, cx| {
+                if s.popup.is_none() {
                     s.library(paths.paths().to_vec(), cx)
-                }),
-            )
+                }
+            }))
             .on_key_down(cx.listener(|s, event: &KeyDownEvent, w, cx| {
                 let key = event.keystroke.key.as_str();
                 let cmd = event.keystroke.modifiers.platform || event.keystroke.modifiers.control;
@@ -193,8 +194,39 @@ impl Render for Reader {
                     cx.quit();
                     return;
                 }
+                if s.popup.is_some() {
+                    s.panel_key(event, w, cx);
+                    return;
+                }
                 if s.search.editing && s.reading.is_none() && !(cmd && matches!(key, "o" | "f")) {
-                    s.search.key(key, cmd, cx);
+                    if !s.search.composing() && key == "escape" {
+                        s.perform(Action::Clear, w, cx);
+                    } else if !s.search.composing() && key == "enter" {
+                        s.search.blur();
+                        cx.notify();
+                    } else if s.search.key(event, w, &s.focus, cx) {
+                        s.shelf_page = 0;
+                        cx.stop_propagation();
+                    }
+                    return;
+                }
+                if s.reading.is_none()
+                    && let Some(id) = s.hovered.clone()
+                    && (key == "f2" || key == "delete" || (cmd && key == "backspace"))
+                    && !event.is_held
+                {
+                    s.show_menu(&id, w.mouse_position(), w, cx);
+                    if s.popup.is_some() {
+                        s.choose_action(
+                            if key == "f2" {
+                                manage::Choice::Rename
+                            } else {
+                                manage::Choice::Remove
+                            },
+                            w,
+                            cx,
+                        );
+                    }
                     return;
                 }
                 let rtl = s.appearance.rtl && s.reading.as_ref().is_some_and(|r| r.book.comic());
@@ -221,7 +253,7 @@ impl Render for Reader {
                 s.perform(action, w, cx);
             }))
             .child(content)
-            .when(!status.is_empty(), |root| {
+            .when(!status.is_empty() && self.popup.is_none(), |root| {
                 root.child(
                     row()
                         .absolute()
@@ -237,7 +269,26 @@ impl Render for Reader {
                                 .pl_4()
                                 .gap_3()
                                 .shadow_md()
-                                .child(label(status, 13., p.window).max_w(px(560.)).truncate())
+                                .child(label(status, 13., p.window).max_w(px(460.)).truncate())
+                                .when_some(self.undo.as_ref(), |d, id| {
+                                    d.child(
+                                        afford(
+                                            "undo",
+                                            Action::Book(manage::Choice::Restore(id.clone())),
+                                            cx,
+                                        )
+                                        .p_1()
+                                        .child(title(
+                                            "撤销",
+                                            13.,
+                                            if self.appearance.night {
+                                                0x264aa5
+                                            } else {
+                                                0xb7cbff
+                                            },
+                                        )),
+                                    )
+                                })
                                 .child(
                                     afford("dismiss", Action::Dismiss, cx)
                                         .p_1()
@@ -245,6 +296,9 @@ impl Render for Reader {
                                 ),
                         ),
                 )
+            })
+            .when_some(self.popup.as_ref(), |d, popup| {
+                d.child(self.book_popup(popup, p, w, cx))
             })
     }
 }

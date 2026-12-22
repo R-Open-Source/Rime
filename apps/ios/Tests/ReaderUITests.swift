@@ -38,12 +38,41 @@ final class ReaderUITests: XCTestCase {
         tap("shelf", in: app)
         XCTAssertTrue(app.buttons["resume"].waitForExistence(timeout: 8))
         capture("shelf")
+        tap("resume-more", in: app)
+        menuItem("rename-book", label: "重命名", in: app)
+        tap("clear-title", in: app)
+        let field = app.textFields["title-field"]
+        XCTAssertTrue(field.waitForExistence(timeout: 8))
+        field.tap()
+        field.typeText("Ferry")
+        tap("save-title", in: app)
+        let renamed = app.buttons.matching(NSPredicate(format: "label CONTAINS[c] %@", "Ferry")).firstMatch
+        XCTAssertTrue(renamed.waitForExistence(timeout: 8))
+        tap("resume-more", in: app)
+        menuItem("delete-book", label: "删除", in: app)
+        let confirm = app.alerts.buttons["移至最近删除"]
+        XCTAssertTrue(confirm.waitForExistence(timeout: 8))
+        confirm.tap()
+        XCTAssertTrue(app.buttons["undo-trash"].waitForExistence(timeout: 8))
+        let trash = app.segmentedControls.buttons["最近删除"]
+        XCTAssertTrue(trash.waitForExistence(timeout: 8))
+        trash.tap()
+        tap("restore-book", in: app)
+        XCTAssertTrue(renamed.waitForExistence(timeout: 8))
         app.terminate()
         app.launchEnvironment.removeValue(forKey: "RREAD_UI_DOCUMENTS")
         app.launch()
         tap("resume", in: app)
         XCTAssertTrue(app.staticTexts["第二章  钥匙"].waitForExistence(timeout: 8))
         XCTAssertTrue(app.buttons["unmark"].waitForExistence(timeout: 8))
+    }
+
+    private func menuItem(_ identifier: String, label: String, in app: XCUIApplication) {
+        let item = app.descendants(matching: .any).matching(
+            NSPredicate(format: "identifier == %@ OR label == %@", identifier, label)
+        ).firstMatch
+        XCTAssertTrue(item.waitForExistence(timeout: 8))
+        item.tap()
     }
 
     private func tap(_ name: String, in app: XCUIApplication) {
