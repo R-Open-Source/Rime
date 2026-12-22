@@ -10,6 +10,12 @@ cargo build --locked --release -p rread
 
 macOS 可以改用 `./scripts/macos.sh`，它会生成临时签名的应用。Linux 和 Windows 可执行文件分别为 `target/release/rread` 和 `target/release/rread.exe`。命令行可接受多个文件路径，也可以直接在应用中导入。
 
+在支持 GPUI 离屏渲染的 Mac 上，下面的命令会使用临时样书库生成书架和目录各两张预览，同时检查分栏边缘颜色、书签与续读位置。不会连接个人同步服务。测试依赖通过可选特性引入，常规构建不需要它们。
+
+~~~sh
+cargo run --locked -p rread --features visual-tests -- --check-appearance target/previews
+~~~
+
 ## Android 与 PICO Space Pro
 
 两个独立应用共用 Rust 数据层、Kotlin 状态管理和排版代码。Android 手机用 Compose，PICO 使用 Spatial UI 的原生组件。编译手机端无需安装 PICO SDK。两个 Gradle 工程共用 `apps/psp/gradlew` 启动器，使用 `-p` 选择对应工程。

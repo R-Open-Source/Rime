@@ -1,8 +1,23 @@
 # rRead
 
-一个支持离线阅读的小说和漫画阅读器，可以用自己的服务器同步原书、书签和阅读位置。
+把本地小说或漫画导入书架，在自己的服务器上同步整本书、书签和阅读位置。已经下载的书可以离线阅读。换了屏幕或字号，小说按正文位置续读，漫画按原件页序续读。
 
-**开发预览版**　已在 Apple Silicon Mac 上运行 GPUI 客户端，用两个独立书库验证了 Rust 服务端与 PostgreSQL 的同步流程。Windows 和 Linux 共用桌面源码，尚未在对应系统验证。移动端与 PICO Space Pro 的计划见 [ROADMAP](ROADMAP.md)。
+![rRead 桌面书架，左侧为资料库与最近阅读，主区显示《末班渡船》续读点和三本样书](docs/previews/shelf.png)
+
+[夜间阅读预览](docs/previews/contents-dark.png) · [客户端构建](docs/clients.md) · [自托管同步](#自托管同步) · [开发计划](ROADMAP.md)
+
+## 开发预览版
+
+| 平台 | 当前验证范围 |
+| --- | --- |
+| macOS | Apple Silicon 上运行 GPUI 书架、小说、漫画、目录、书签和同步，已检查浅色与夜间模式 |
+| Linux | Ubuntu 上完成编译、链接与测试，使用 Xvfb 启动客户端并导入样书 |
+| Windows | 完成编译、链接与测试，尚未操作实体桌面窗口 |
+| iOS | SwiftUI 应用通过无签名设备构建，iPhone 模拟器通过试读、加书签、退出和重开测试 |
+| Android | ARM64 模拟器通过试读、跳章、书签、界面重建及自托管同步测试 |
+| PICO Space Pro | 已在 PICO 模拟器启动默认空间大屏。沉浸入口和退出逻辑已实现，真机视觉、输入与性能待验证 |
+
+客户端共用 Rust 核心，使用 SQLite 存放本机索引和离线进度。同步服务运行 PostgreSQL，原件放在独立的数据卷。各客户端通过同一套 HTTP API 同步，不需要挂载 NAS。
 
 ## 本机试读
 
@@ -24,13 +39,31 @@ cargo run --locked -p rread -- examples/last-ferry.txt
 | 日间与夜间切换 | N |
 | 收起目录或回到书架 | Esc |
 
-书架支持按书名搜索、按小说或漫画筛选、快速查看带书签的书，以及在封面和列表之间切换。阅读时可以从顶栏切换目录、书签和夜间模式，小说可调字号与行距，漫画可切换适宽显示及左右翻页方向。
+桌面书架支持按书名搜索、按小说或漫画筛选、快速查看带书签的书，以及在封面和列表之间切换。阅读时可以从顶栏切换目录、书签和夜间模式，小说可调字号与行距，漫画可切换适宽显示及左右翻页方向。外观偏好保存在本机，连接令牌不会写入外观文件。
 
 在 macOS 上执行 <code>./scripts/macos.sh</code> 生成本机架构的 <code>target/release/rRead.app</code>。这是本地临时签名的开发构建，未经过 Apple 公证。自定义独立书库可设置 <code>RREAD_HOME</code>。
 
 ## 自托管同步
 
-单个服务对应一个私人书库。准备 PostgreSQL 空库，为服务建立独立数据库用户，在可信的本地终端配置下列环境变量。首次启动会自动执行迁移。
+单个部署对应一个私人书库。所有接入的设备持有相同的读写权限。首次启动时服务自动执行数据库迁移。
+
+### 使用 Docker Compose
+
+在仓库根目录执行以下命令。需要 Python 3 和带 Compose 的 Docker。把示例域名换成自己的 HTTPS 地址。只在同一台电脑试用时，省略地址即可使用本机回环地址。
+
+~~~sh
+python3 scripts/init-sync.py https://reader.example.org
+docker compose up -d --build --wait
+curl --fail http://127.0.0.1:8686/health
+~~~
+
+初始化只执行一次。服务端的 <code>.env</code> 包含数据库密码和令牌。将 <code>sync.json</code> 通过私密渠道传给自己的客户端，在书架选择连接并确认目标地址。程序会把这个本机书库里的**全部原件**发给对应服务。重启服务时复用原有文件，日常更新可重复执行第二条命令。
+
+默认只在宿主机回环地址暴露 API，PostgreSQL 没有对外映射端口。多设备使用时，请为服务配置 HTTPS 反向代理。请求体限制应允许至少 1 MiB 的二进制分块。数据库和原件分别保存在 <code>database</code> 与 <code>originals</code> 两个卷中，迁移、备份和恢复时需要一起保留。
+
+### 直接运行服务
+
+也可以使用自己的 PostgreSQL 空库。创建独立的数据库用户，在可信的本地终端配置下列环境变量。
 
 ~~~sh
 export DATABASE_URL='postgresql://localhost/rread'
@@ -41,7 +74,7 @@ cargo run --locked -p rread-server
 
 请保管本次生成的令牌，后续重启复用它。默认只监听 <code>127.0.0.1:8686</code>。跨机器连接需要在服务前配置 HTTPS。不要将数据库或明文 API 直接暴露到公网。
 
-在另一台设备选择“连接同步服务器”，打开含有以下字段的本机私密 JSON 文件。确认后会将书库里的全部原件发送到对应服务器，配置仅在此次运行生效。也可以用 <code>RREAD_SERVER</code> 和 <code>RREAD_TOKEN</code> 环境变量启动客户端。
+连接文件格式如下。配置仅在本次运行期间有效。桌面端也可以用 <code>RREAD_SERVER</code> 和 <code>RREAD_TOKEN</code> 环境变量启动，启动时将直接连接该库。
 
 ~~~json
 {
@@ -64,4 +97,6 @@ EPUB 支持基本 XHTML 正文阅读和书内顺序，暂未实现完整 CSS、�
 cargo test --locked --workspace
 ~~~
 
-网络集成测试需要专用的空测试库，详见 [同步测试](docs/sync.md)。示例文字随项目一起发布。Copyright © 2026 AyasukaRan，采用 [GNU AGPL v3.0](LICENSE) (AGPL-3.0-only)。
+网络集成测试需要专用的空测试库，详见 [同步测试](docs/sync.md)。仓库提供可手动运行的[桌面验证](.github/workflows/desktop.yml)、[iOS 界面测试](.github/workflows/ios.yml)和[容器恢复测试](.github/workflows/sync.yml)。界面预览由 GPUI 离屏渲染生成，使用随仓库发布的样书和[封面素材](apps/desktop/assets/README.md)。
+
+Copyright © 2026 AyasukaRan。项目源码采用 [GNU AGPL v3.0](LICENSE) (AGPL-3.0-only)。第三方组件与开发工具遵循各自许可。

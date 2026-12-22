@@ -57,7 +57,8 @@ AGENTS.md
 # <<< pico-cli managed <<<
 
 /rread-data/
-/sync.json
+sync.json
+integration.json
 /dist/
 /apps/generated/
 **/.scratch/
