@@ -1,20 +1,45 @@
+import UIKit
 import XCTest
 
 final class ReaderUITests: XCTestCase {
-    func testReadBookmarkAndRestart() {
+    func testReadBookmarkAndRestart() throws {
+        continueAfterFailure = false
         let app = XCUIApplication()
+        app.launchArguments = ["-AppleLanguages", "(zh-Hans)", "-AppleLocale", "zh_CN"]
         app.launch()
-        let sample = app.buttons["sample-0"]
-        if sample.waitForExistence(timeout: 4) { sample.tap() }
+        let empty = app.buttons["import-first"]
+        if empty.waitForExistence(timeout: 5) {
+            XCTAssertFalse(app.buttons["resume"].exists)
+            tap("about", in: app)
+            tap("about-done", in: app)
+            XCTAssertTrue(empty.waitForExistence(timeout: 5))
+            app.terminate()
+        } else {
+            XCTAssertTrue(app.buttons["resume"].waitForExistence(timeout: 5))
+            app.terminate()
+        }
+        let docs = try [("风过芦原", "reeds"), ("山线来信", "mountain-line"), ("末班渡船", "last-ferry")].map { title, file in
+            let path = try XCTUnwrap(Bundle(for: ReaderUITests.self).url(forResource: file, withExtension: "txt"))
+            return [title, try Data(contentsOf: path).base64EncodedString()]
+        }
+        app.launchEnvironment["RREAD_UI_DOCUMENTS"] = String(decoding: try JSONEncoder().encode(docs), as: UTF8.self)
+        app.launch()
         tap("resume", in: app)
         tap("contents", in: app)
         tap("chapter-1", in: app)
         XCTAssertTrue(app.staticTexts["第二章  钥匙"].waitForExistence(timeout: 8))
         if app.buttons["mark"].waitForExistence(timeout: 2) { tap("mark", in: app) }
         XCTAssertTrue(app.buttons["unmark"].waitForExistence(timeout: 8))
+        capture("reading")
+        tap("contents", in: app)
+        XCTAssertTrue(app.buttons["chapter-1"].waitForExistence(timeout: 8))
+        capture("contents")
+        tap("chapter-1", in: app)
         tap("shelf", in: app)
         XCTAssertTrue(app.buttons["resume"].waitForExistence(timeout: 8))
+        capture("shelf")
         app.terminate()
+        app.launchEnvironment.removeValue(forKey: "RREAD_UI_DOCUMENTS")
         app.launch()
         tap("resume", in: app)
         XCTAssertTrue(app.staticTexts["第二章  钥匙"].waitForExistence(timeout: 8))
@@ -23,7 +48,17 @@ final class ReaderUITests: XCTestCase {
 
     private func tap(_ name: String, in app: XCUIApplication) {
         let item = app.buttons[name]
-        XCTAssertTrue(item.waitForExistence(timeout: 10), "Missing \(name)")
+        XCTAssertTrue(item.waitForExistence(timeout: 12), "Missing \(name)")
         item.tap()
+    }
+
+    private func capture(_ name: String) {
+        guard let jpeg = XCUIScreen.main.screenshot().image.jpegData(compressionQuality: 0.98) else {
+            return XCTFail("Screenshot encoding failed")
+        }
+        let attachment = XCTAttachment(data: jpeg, uniformTypeIdentifier: "public.jpeg")
+        attachment.name = "rRead-\(name)"
+        attachment.lifetime = .keepAlways
+        add(attachment)
     }
 }

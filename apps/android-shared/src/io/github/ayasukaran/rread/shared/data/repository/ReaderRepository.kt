@@ -19,7 +19,6 @@ class Connection(val server: String, val token: String)
 interface ReaderRepository : AutoCloseable {
     fun list(): List<Book>
     fun importBook(uri: Uri): String
-    fun sample(index: Int): String
     fun read(book: Book, at: Anchor?, layout: Layout, previous: Reading?): Reading
     fun toggle(reading: Reading): List<Entry>
     fun resolve(book: Book, local: Boolean)
@@ -27,8 +26,6 @@ interface ReaderRepository : AutoCloseable {
     fun sync(connection: Connection, book: Book?): String
     fun cover(book: Book): Bitmap?
 }
-
-val samples = listOf("末班渡船" to "last-ferry.txt", "风过芦原" to "reeds.txt", "山线来信" to "mountain-line.txt")
 
 class RustBooks(private val context: Context) : ReaderRepository {
     private val db = MobileLibrary(File(context.noBackupFilesDir, "library").absolutePath)
@@ -61,11 +58,6 @@ class RustBooks(private val context: Context) : ReaderRepository {
             "请选择 TXT、EPUB、CBZ 或图片 ZIP"
         }
         return copy(file) { stream(uri) }
-    }
-
-    override fun sample(index: Int): String {
-        val (title, asset) = samples[index]
-        return copy("$title.txt") { context.assets.open(asset) }
     }
 
     private fun marks(id: String) = JSONArray(db.bookmarks(id)).mapArray {

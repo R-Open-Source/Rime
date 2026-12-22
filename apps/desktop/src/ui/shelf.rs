@@ -361,16 +361,12 @@ impl Reader {
         bar.child(search)
             .child(btn("导入", "add", Action::Pick, true, p, cx))
     }
-    fn sample_view(&self, width: f32, p: Palette, cx: &mut Context<Self>) -> Div {
+    fn empty_shelf(&self, width: f32, p: Palette, cx: &mut Context<Self>) -> Div {
         let size = (width / 5.1).clamp(90., 148.);
         let mut books = row().justify_center().gap(px(18.)).mb(px(28.));
         for i in [1, 0, 2] {
             let w = if i == 0 { size } else { size * 0.82 };
-            books = books.child(
-                afford(("try", i), Action::Demo(i), cx)
-                    .hover(|d| d.opacity(0.88))
-                    .child(jacket(art::stock(i), Some(SAMPLES[i].0), w)),
-            );
+            books = books.child(jacket(art::stock(i), None, w));
         }
         col()
             .size_full()
@@ -379,27 +375,13 @@ impl Reader {
             .pb_10()
             .child(books)
             .child(title("把想读的书带进来", 26., p.ink))
-            .child(
-                label(
-                    "拖放 TXT、EPUB、CBZ 或 ZIP，也可以点选上方的短篇试读。",
-                    14.,
-                    p.muted,
-                )
-                .mt_2(),
-            )
+            .child(label("拖入 TXT、EPUB、CBZ 或图片 ZIP，开始离线阅读", 14., p.muted).mt_2())
             .child(
                 row()
                     .mt_6()
                     .gap_3()
                     .child(btn("选择文件", "add", Action::Pick, true, p, cx))
-                    .child(btn(
-                        "试读《末班渡船》",
-                        "book",
-                        Action::Demo(0),
-                        false,
-                        p,
-                        cx,
-                    )),
+                    .child(btn("同步书库", "sync", Action::Sync, false, p, cx)),
             )
     }
     fn feature(&self, b: &Book, width: f32, p: Palette, cx: &mut Context<Self>) -> Stateful<Div> {
@@ -676,7 +658,7 @@ impl Reader {
             );
         }
         if self.books.is_empty() && self.filter == 0 && q.is_empty() {
-            main = main.child(self.sample_view(width, p, cx));
+            main = main.child(self.empty_shelf(width, p, cx));
         } else {
             let mut body = div()
                 .id(("shelf", offset + self.filter as usize))

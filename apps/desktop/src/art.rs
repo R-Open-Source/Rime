@@ -10,16 +10,9 @@ pub struct Art {
 }
 
 pub fn design(name: &str) -> usize {
-    match name {
-        "末班渡船" => 0,
-        "风过芦原" | "读完以后" => 1,
-        "山线来信" => 2,
-        _ => {
-            name.bytes()
-                .fold(7usize, |a, b| a.wrapping_mul(31).wrapping_add(b as usize))
-                % 3
-        }
-    }
+    name.bytes()
+        .fold(7u64, |a, b| a.wrapping_mul(31).wrapping_add(b as u64))
+        .rem_euclid(3) as usize
 }
 fn image_for(raw: &[u8]) -> Option<Arc<RenderImage>> {
     let mut reader = image::ImageReader::new(std::io::Cursor::new(raw))

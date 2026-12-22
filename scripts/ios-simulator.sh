@@ -1,0 +1,53 @@
+#!/usr/bin/env bash
+# This script installs app builds into disposable CI simulators only.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+[[ "${GITHUB_ACTIONS:-}" == true && -n "${RUNNER_TEMP:-}" ]] || { echo "Requires a disposable GitHub runner" >&2; exit 2; }
+model=${1:?iphone or ipad}
+sim=$(xcrun simctl list devices available -j | python3 -c '
+import json, re, sys
+devices=json.load(sys.stdin)["devices"]
+pattern = {"iphone": r"iPhone 1[456789] Pro Max$", "ipad": r"iPad Pro 13-inch|iPad Air 13-inch"}[sys.argv[1]]
+for runtime in sorted(devices, reverse=True):
+    if ".iOS-" not in runtime:
+        continue
+    compatible=sorted((d for d in devices[runtime] if re.search(pattern,d["name"])), key=lambda x:x["name"], reverse=True)
+    if compatible:
+        print(compatible[0]["udid"])
+        print(runtime, compatible[0]["name"], file=sys.stderr)
+        break
+else:
+    sys.exit("Missing required App Store simulator")
+' "$model")
+base="$RUNNER_TEMP/$model"
+xcrun simctl boot "$sim"
+trap 'xcrun simctl shutdown "$sim" || true' EXIT
+xcrun simctl bootstatus "$sim" -b
+xcrun simctl status_bar "$sim" override --time 9:41 --batteryState charged --batteryLevel 100
+args=(-quiet -project apps/ios/rRead.xcodeproj -scheme rRead -destination "platform=iOS Simulator,id=$sim"
+    -configuration Debug -parallel-testing-enabled NO -derivedDataPath "$RUNNER_TEMP/ios-simulator"
+    ONLY_ACTIVE_ARCH=YES)
+xcodebuild "${args[@]}" CURRENT_PROJECT_VERSION=1 -resultBundlePath "$base.xcresult" test
+xcrun xcresulttool export attachments --path "$base.xcresult" --output-path "$base-attachments"
+python3 scripts/ios-check.py screens "$base-attachments" "$RUNNER_TEMP/store-screens" "$model"
+
+bundle=io.github.ayasukaran.rread
+snapshot() {
+    python3 scripts/ios-check.py library "$(xcrun simctl get_app_container "$sim" "$bundle" data)"
+}
+version() {
+    local app
+    app=$(xcrun simctl get_app_container "$sim" "$bundle" app)
+    plutil -extract CFBundleVersion raw "$app/Info.plist"
+}
+[[ $(version) == 1 ]]
+snapshot > "$base-before.json"
+xcodebuild "${args[@]}" CURRENT_PROJECT_VERSION=2 build
+xcrun simctl install "$sim" "$RUNNER_TEMP/ios-simulator/Build/Products/Debug-iphonesimulator/rRead.app"
+[[ $(version) == 2 ]]
+xcrun simctl launch "$sim" "$bundle"
+sleep 3
+xcrun simctl terminate "$sim" "$bundle"
+snapshot > "$base-after.json"
+cmp "$base-before.json" "$base-after.json"
+echo "$model retained originals, positions and bookmarks through reinstall"

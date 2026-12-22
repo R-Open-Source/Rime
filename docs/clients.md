@@ -41,7 +41,7 @@ pico-cli emulator list
 
 安装包输出到 `apps/<android 或 psp>/app/build/outputs/apk/debug/app-debug.apk`。这是开发构建。仓库不包含 PICO SDK、模拟器映像、个人凭据和发布签名。
 
-在只连接专用空白 Android 测试设备的环境中，可用以下命令验证试读、翻页、书签和界面重建。已登录的个人设备不要用于这个测试。可选的网络测试要求设备私有缓存中有单独的 `integration.json`，并预先在专用测试服务导入《末班渡船》和名为 `test` 的漫画。缺少配置时自动跳过。
+在只连接专用空白 Android 测试设备的环境中，可用以下命令验证导入测试文稿、翻页、书签和界面重建。已登录的个人设备不要用于这个测试。可选的网络测试要求设备私有缓存中有单独的 `integration.json`，并预先在专用测试服务导入《末班渡船》和名为 `test` 的漫画。缺少配置时自动跳过。
 
 ~~~sh
 ./scripts/gradle.sh android :app:connectedDebugAndroidTest

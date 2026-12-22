@@ -25,7 +25,6 @@ data class ReaderUiState(
 
 sealed interface Event {
     data class Selected(val uri: Uri, val config: Boolean) : Event
-    data class Sample(val index: Int) : Event
     data class Open(val book: Book) : Event
     data class Jump(val at: Anchor) : Event
     data class Resize(val layout: Layout) : Event

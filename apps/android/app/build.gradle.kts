@@ -11,8 +11,8 @@ android {
         applicationId = namespace
         minSdk = 28
         targetSdk = 35
-        versionCode = 1
-        versionName = "0.1.0"
+        versionCode = 2
+        versionName = "0.1.1"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         ndk { abiFilters.add("arm64-v8a") }
     }
@@ -21,12 +21,14 @@ android {
         targetCompatibility = JavaVersion.VERSION_17
     }
     kotlinOptions { jvmTarget = "17" }
+    androidResources { ignoreAssetsPattern = "!.svn:!.git:.*:README.md:!*~" }
     buildFeatures { compose = true }
+    sourceSets.getByName("androidTest").assets.srcDir("../../../tests/fixtures")
     sourceSets.getByName("main") {
         java.srcDirs("../../generated/android/uniffi", "../../android-shared/src")
         jniLibs.srcDir("../../generated/android/jniLibs")
         res.srcDir("../../android-shared/res")
-        assets.srcDirs("../../../examples", "../../desktop/assets")
+        assets.srcDirs("../../desktop/assets")
     }
 }
 

@@ -1,6 +1,10 @@
 package io.github.ayasukaran.rread
 
 import android.graphics.Bitmap
+import android.net.Uri
+import androidx.lifecycle.ViewModelProvider
+import io.github.ayasukaran.rread.shared.ui.reader.Event
+import io.github.ayasukaran.rread.shared.ui.reader.ReaderViewModel
 import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
@@ -40,10 +44,23 @@ class ReaderJourney {
     // Run the UI journey on an empty, disposable emulator.
     @Test
     fun readAndReopen() {
-        waitFor("短篇")
+        waitFor("把想读的书带进来")
+        compose.onNodeWithText("末班渡船").assertDoesNotExist()
         capture("empty")
-        tap("末班渡船")
-        waitFor("开始阅读")
+        val input = File(context.cacheDir, "末班渡船.txt")
+        try {
+            val assets = InstrumentationRegistry.getInstrumentation().context.assets
+            assets.open("last-ferry.txt").use { stream ->
+                input.outputStream().use { stream.copyTo(it) }
+            }
+            compose.runOnIdle {
+                ViewModelProvider(compose.activity)[ReaderViewModel::class.java]
+                    .dispatch(Event.Selected(Uri.fromFile(input), false))
+            }
+            waitFor("开始阅读")
+        } finally {
+            input.delete()
+        }
         capture("shelf")
         tap("开始阅读")
         waitFor("失物")

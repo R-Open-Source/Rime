@@ -4,14 +4,6 @@ mod icons;
 mod reading;
 mod shelf;
 
-pub(crate) const SAMPLES: [(&str, &str); 3] = [
-    ("末班渡船", include_str!("../../../examples/last-ferry.txt")),
-    ("风过芦原", include_str!("../../../examples/reeds.txt")),
-    (
-        "山线来信",
-        include_str!("../../../examples/mountain-line.txt"),
-    ),
-];
 const SIDE: f32 = 214.;
 const MAC: f32 = if cfg!(target_os = "macos") { 88. } else { 0. };
 #[derive(Copy, Clone)]

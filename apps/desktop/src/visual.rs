@@ -2,6 +2,21 @@
 use super::*;
 use image::RgbaImage;
 
+const FIXTURES: [(&str, &str); 3] = [
+    (
+        "末班渡船",
+        include_str!("../../../tests/fixtures/last-ferry.txt"),
+    ),
+    (
+        "风过芦原",
+        include_str!("../../../tests/fixtures/reeds.txt"),
+    ),
+    (
+        "山线来信",
+        include_str!("../../../tests/fixtures/mountain-line.txt"),
+    ),
+];
+
 fn check_gradient(image: &RgbaImage, edge: u32) -> Result<()> {
     // The interior margins are outside controls, covers, text and the active row.
     let x_scale = image.width() as f32 / 1080.;
@@ -32,7 +47,7 @@ pub(super) fn run(dest: Option<PathBuf>) -> Result<()> {
     let root = tmp.path().join("isolated");
     let mut db = Library::open(&root)?;
     let mut id = String::new();
-    for (i, (title, text)) in ui::SAMPLES.iter().enumerate().rev() {
+    for (i, (title, text)) in FIXTURES.iter().enumerate().rev() {
         let file = tmp.path().join(format!("{title}.txt"));
         std::fs::write(&file, text)?;
         let b = db.import(file)?;

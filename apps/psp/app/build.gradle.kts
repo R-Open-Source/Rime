@@ -16,8 +16,8 @@ android {
         applicationId = "io.github.ayasukaran.rread.psp"
         minSdk = 35
         targetSdk = 35
-        versionCode = 1
-        versionName = "0.1.0"
+        versionCode = 2
+        versionName = "0.1.1"
 
         ndk { abiFilters.add("arm64-v8a") }
     }
@@ -38,6 +38,7 @@ android {
     kotlinOptions {
         jvmTarget = "11"
     }
+    androidResources { ignoreAssetsPattern = "!.svn:!.git:.*:README.md:!*~" }
     buildFeatures {
         compose = true
     }
@@ -45,7 +46,7 @@ android {
         java.srcDirs("../../generated/android/uniffi", "../../android-shared/src")
         jniLibs.srcDir("../../generated/android/jniLibs")
         res.srcDir("../../android-shared/res")
-        assets.srcDirs("../../../examples", "../../desktop/assets", layout.buildDirectory.dir("reader-sky"))
+        assets.srcDirs("../../desktop/assets", layout.buildDirectory.dir("reader-sky"))
     }
 }
 

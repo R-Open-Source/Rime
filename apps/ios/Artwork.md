@@ -1,0 +1,7 @@
+# rRead app icon
+
+The opaque iOS app icon is a single 1024 × 1024 asset. It appears on the Home Screen and in distribution metadata. It is not a toolbar button or a bookshelf logo.
+
+The source artwork was generated with the built-in OpenAI image generator. The prompt is reproduced below.
+
+> Create one original iOS App Store app icon master as a square, 1024 by 1024 pixels, fully opaque, completely full bleed. A refined, extremely legible woodblock-print emblem for a literary reading app, based on a moon over a mountain lake. A very large round luminous warm ivory moon centered horizontally at y=38%, diameter approximately 48% of the canvas. At the moon’s base two sculptural deep teal and indigo hills descend inward from each side, forming the open pages of a book in silhouette and a crisp shallow V at the exact center. One thin warm ivory page edge along each descending slope. A short stack of three ivory glints on the water directly below the valley. Deep midnight Prussian blue sky and a near-black navy foreground, with faint natural screenprint grain. Almost no details. Confident, simple, balanced. Instantly legible at 48 pixels. Cover the full square edge to edge. Leave the corners filled with the scene. No app icon rounded corners, no outer border, no inset tile, no mockup, no white margins, no glass, no extruded 3D, no generic line book glyph, no type, no text, no logos, no badges, no letters.

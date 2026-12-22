@@ -7,6 +7,8 @@
 	objects = {
 
 /* Begin PBXBuildFile section */
+		AF45BC8EA9C403B10C11BB01 /* PrivacyInfo.xcprivacy in Resources */ = {isa = PBXBuildFile; fileRef = AF45BC8EA9C403B10C11DD01 /* PrivacyInfo.xcprivacy */; };
+		AF45BC8EA9C403B10C11BB00 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = AF45BC8EA9C403B10C11DD00 /* Assets.xcassets */; };
 		240781DD3A75A923C83C3991 /* rread_bridge.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0C6B0FA3C4E582E99B9BB38B /* rread_bridge.swift */; };
 		39F2CB4EA4F21E6DB89D9DE2 /* mountain-line.txt in Resources */ = {isa = PBXBuildFile; fileRef = C0DF822FF565E790EE904616 /* mountain-line.txt */; };
 		4B6F27F24537D923E873BE0E /* Models.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6474D3E352A8EC7702579D6E /* Models.swift */; };
@@ -33,16 +35,18 @@
 /* End PBXContainerItemProxy section */
 
 /* Begin PBXFileReference section */
+		AF45BC8EA9C403B10C11DD01 /* PrivacyInfo.xcprivacy */ = {isa = PBXFileReference; lastKnownFileType = text.xml; path = PrivacyInfo.xcprivacy; sourceTree = "<group>"; };
+		AF45BC8EA9C403B10C11DD00 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
 		0C6B0FA3C4E582E99B9BB38B /* rread_bridge.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = rread_bridge.swift; sourceTree = "<group>"; };
 		1E4FD3E109F711AEB485245C /* rReadUITests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = rReadUITests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 		6474D3E352A8EC7702579D6E /* Models.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = Models.swift; sourceTree = "<group>"; };
 		70342D705F8A20137AB27E4C /* Bookshelf.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = Bookshelf.swift; sourceTree = "<group>"; };
 		73E1AE351902C0F3A8A0B38F /* ReadingView.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = ReadingView.swift; sourceTree = "<group>"; };
-		8FE342EDB2A7DD7AAB488CFA /* reeds.txt */ = {isa = PBXFileReference; includeInIndex = 1; name = reeds.txt; path = ../../examples/reeds.txt; sourceTree = "<group>"; };
+		8FE342EDB2A7DD7AAB488CFA /* reeds.txt */ = {isa = PBXFileReference; includeInIndex = 1; name = reeds.txt; path = ../../tests/fixtures/reeds.txt; sourceTree = "<group>"; };
 		B2B23743A1423F9379DC6AC1 /* rReadApp.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = rReadApp.swift; sourceTree = "<group>"; };
 		BE00F34E371FE8616DDD6BFB /* landscapes.png */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = image.png; name = landscapes.png; path = ../desktop/assets/landscapes.png; sourceTree = "<group>"; };
-		C0DF822FF565E790EE904616 /* mountain-line.txt */ = {isa = PBXFileReference; includeInIndex = 1; name = "mountain-line.txt"; path = "../../examples/mountain-line.txt"; sourceTree = "<group>"; };
-		F30C2B4EE353DC234C90C915 /* last-ferry.txt */ = {isa = PBXFileReference; includeInIndex = 1; name = "last-ferry.txt"; path = "../../examples/last-ferry.txt"; sourceTree = "<group>"; };
+		C0DF822FF565E790EE904616 /* mountain-line.txt */ = {isa = PBXFileReference; includeInIndex = 1; name = "mountain-line.txt"; path = "../../tests/fixtures/mountain-line.txt"; sourceTree = "<group>"; };
+		F30C2B4EE353DC234C90C915 /* last-ferry.txt */ = {isa = PBXFileReference; includeInIndex = 1; name = "last-ferry.txt"; path = "../../tests/fixtures/last-ferry.txt"; sourceTree = "<group>"; };
 		F56791E5BB042F0E39ED56AC /* rRead.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = rRead.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		F66CE920AF597175B7F0D74D /* Foundation.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = Foundation.framework; path = System/Library/Frameworks/Foundation.framework; sourceTree = SDKROOT; };
 		FE5D7741FBB3D3CBA1127631 /* ReaderUITests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = ReaderUITests.swift; path = Tests/ReaderUITests.swift; sourceTree = "<group>"; };
@@ -93,6 +97,8 @@
 			isa = PBXGroup;
 			children = (
 				FEA106D36E89176E4495CB44 /* BookStore.swift */,
+				AF45BC8EA9C403B10C11DD01 /* PrivacyInfo.xcprivacy */,
+				AF45BC8EA9C403B10C11DD00 /* Assets.xcassets */,
 				70342D705F8A20137AB27E4C /* Bookshelf.swift */,
 				6474D3E352A8EC7702579D6E /* Models.swift */,
 				73E1AE351902C0F3A8A0B38F /* ReadingView.swift */,
@@ -193,10 +199,10 @@
 			};
 			buildConfigurationList = A3C4AC95B97BC6E3AED85713 /* Build configuration list for PBXProject "rRead" */;
 			compatibilityVersion = "Xcode 3.2";
-			developmentRegion = en;
+			developmentRegion = "zh-Hans";
 			hasScannedForEncodings = 0;
 			knownRegions = (
-				en,
+				"zh-Hans",
 				Base,
 			);
 			mainGroup = BE66CE1873082A9D79C9112C;
@@ -217,6 +223,9 @@
 			isa = PBXResourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				67CE914BDE3DC04281311FE4 /* last-ferry.txt in Resources */,
+				39F2CB4EA4F21E6DB89D9DE2 /* mountain-line.txt in Resources */,
+				A5966812D4C05A9359DB9AF4 /* reeds.txt in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -224,10 +233,9 @@
 			isa = PBXResourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
-				67CE914BDE3DC04281311FE4 /* last-ferry.txt in Resources */,
-				39F2CB4EA4F21E6DB89D9DE2 /* mountain-line.txt in Resources */,
-				A5966812D4C05A9359DB9AF4 /* reeds.txt in Resources */,
 				A30576D2CB6AD178C5002091 /* landscapes.png in Resources */,
+				AF45BC8EA9C403B10C11BB01 /* PrivacyInfo.xcprivacy in Resources */,
+				AF45BC8EA9C403B10C11BB00 /* Assets.xcassets in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -326,10 +334,10 @@
 			buildSettings = {
 				CLANG_ENABLE_OBJC_WEAK = NO;
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 1;
+				CURRENT_PROJECT_VERSION = 2;
 				GENERATE_INFOPLIST_FILE = YES;
 				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
-				MARKETING_VERSION = 0.1.0;
+				MARKETING_VERSION = 0.1.1;
 				PRODUCT_BUNDLE_IDENTIFIER = io.github.ayasukaran.rread.uitests;
 				SDKROOT = iphoneos;
 				SWIFT_VERSION = 5.0;
@@ -403,10 +411,12 @@
 		4D7FE53C48AE617B61FDC29A /* Debug */ = {
 			isa = XCBuildConfiguration;
 			buildSettings = {
-				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				INFOPLIST_KEY_CFBundleDisplayName = rRead;
+				INFOPLIST_KEY_NSLocalNetworkUsageDescription = "仅在你选择并确认自托管同步后，连接局域网内的私人书库。";
 				CLANG_ENABLE_OBJC_WEAK = NO;
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 1;
+				CURRENT_PROJECT_VERSION = 2;
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
 				INFOPLIST_KEY_UIApplicationSupportsIndirectInputEvents = YES;
@@ -423,7 +433,7 @@
 					"$(inherited)",
 					"\"$(SRCROOT)/../generated/ios/aarch64-apple-ios-sim\"",
 				);
-				MARKETING_VERSION = 0.1.0;
+				MARKETING_VERSION = 0.1.1;
 				OTHER_LDFLAGS = (
 					"$(inherited)",
 					"-lrread_bridge",
@@ -445,10 +455,12 @@
 		5B3580B350889518AD2D5D7C /* Release */ = {
 			isa = XCBuildConfiguration;
 			buildSettings = {
-				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				INFOPLIST_KEY_CFBundleDisplayName = rRead;
+				INFOPLIST_KEY_NSLocalNetworkUsageDescription = "仅在你选择并确认自托管同步后，连接局域网内的私人书库。";
 				CLANG_ENABLE_OBJC_WEAK = NO;
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 1;
+				CURRENT_PROJECT_VERSION = 2;
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
 				INFOPLIST_KEY_UIApplicationSupportsIndirectInputEvents = YES;
@@ -465,7 +477,7 @@
 					"$(inherited)",
 					"\"$(SRCROOT)/../generated/ios/aarch64-apple-ios-sim\"",
 				);
-				MARKETING_VERSION = 0.1.0;
+				MARKETING_VERSION = 0.1.1;
 				OTHER_LDFLAGS = (
 					"$(inherited)",
 					"-lrread_bridge",
@@ -490,10 +502,10 @@
 			buildSettings = {
 				CLANG_ENABLE_OBJC_WEAK = NO;
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 1;
+				CURRENT_PROJECT_VERSION = 2;
 				GENERATE_INFOPLIST_FILE = YES;
 				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
-				MARKETING_VERSION = 0.1.0;
+				MARKETING_VERSION = 0.1.1;
 				PRODUCT_BUNDLE_IDENTIFIER = io.github.ayasukaran.rread.uitests;
 				SDKROOT = iphoneos;
 				SWIFT_VERSION = 5.0;

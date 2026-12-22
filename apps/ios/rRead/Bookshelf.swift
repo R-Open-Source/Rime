@@ -5,7 +5,6 @@ private enum Cover {
     static let backgrounds = [Color(rgb: 0x0C2B45), Color(rgb: 0x752819), Color(rgb: 0x123B37)]
 
     static func number(_ title: String) -> Int {
-        if let sample = Sample.list.first(where: { $0.title == title }) { return sample.id }
         return Int(title.utf8.reduce(UInt64(7)) { ($0 &* 31) &+ UInt64($1) } % 3)
     }
 
@@ -41,22 +40,14 @@ func thumbnail(_ source: CGImageSource, pixels: Int) -> CGImage? {
 
 struct Bookshelf: View {
     @ObservedObject var store: BookStore
+    let onImport: () -> Void
     private let grid = [GridItem(.adaptive(minimum: 100, maximum: 175), spacing: 16)]
 
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 22) {
                 if store.books.isEmpty && !store.busy {
-                    Text("挑一本试读").font(.title2.bold()).padding(.top, 36)
-                    Text("点封面打开短篇，也可以导入 TXT、EPUB、CBZ 和图片 ZIP。")
-                        .foregroundStyle(.secondary)
-                    LazyVGrid(columns: grid, alignment: .leading, spacing: 22) {
-                        ForEach(Sample.list) { sample in
-                            Button { store.sample(sample) } label: {
-                                Jacket(title: sample.title, caption: "试读", book: nil, db: store.library)
-                            }.accessibilityIdentifier("sample-\(sample.id)")
-                        }
-                    }
+                    welcome
                 } else if !store.books.isEmpty {
                     let shelf = store.shelf
                     if let active = shelf.first(where: \.started) ?? shelf.first {
@@ -81,6 +72,32 @@ struct Bookshelf: View {
             .padding(.horizontal, 18).padding(.bottom, 30)
             .buttonStyle(.plain)
         }
+    }
+
+    private var welcome: some View {
+        VStack(spacing: 14) {
+            HStack(spacing: 12) {
+                ForEach([1, 0, 2], id: \.self) { i in
+                    let width: CGFloat = i == 0 ? 104 : 81
+                    Cover.stock(i)
+                        .frame(width: width, height: width * 1.46)
+                        .clipShape(RoundedRectangle(cornerRadius: 5))
+                        .shadow(color: .black.opacity(0.18), radius: 8, y: 5)
+                }
+            }
+            .accessibilityHidden(true)
+            .padding(.bottom, 16)
+            Text("把想读的书带进来").font(.title2.bold())
+            Text("从「文件」选择 TXT、EPUB、CBZ 或图片 ZIP。导入后，离线也能读。")
+                .foregroundStyle(.secondary)
+                .frame(maxWidth: 330)
+            Button(action: onImport) { Label("选择文件", systemImage: "folder") }
+                .buttonStyle(.borderedProminent).controlSize(.large)
+                .padding(.top, 8).accessibilityIdentifier("import-first")
+        }
+        .multilineTextAlignment(.center)
+        .frame(maxWidth: .infinity)
+        .padding(.top, 72)
     }
 
     private func latest(_ book: Book) -> some View {
@@ -110,7 +127,7 @@ struct Bookshelf: View {
 private struct Jacket: View {
     let title: String
     let caption: String
-    let book: Book?
+    let book: Book
     let db: MobileLibrary
     @State private var cover: CGImage?
 
@@ -134,8 +151,8 @@ private struct Jacket: View {
             Text(caption).lineLimit(1).font(.caption).foregroundStyle(.secondary)
         }
         .multilineTextAlignment(.leading)
-        .task(id: book?.id) {
-            guard let book, book.format != "txt" else { return }
+        .task(id: book.id) {
+            guard book.format != "txt" else { return }
             let db = self.db
             let value = await Task.detached(priority: .utility) { () -> CGImage? in
                 guard let data = try? db.cover(id: book.id),

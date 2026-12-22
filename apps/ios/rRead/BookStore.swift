@@ -14,17 +14,6 @@ enum ShelfFilter: String, CaseIterable, Identifiable {
     }
 }
 
-struct Sample: Identifiable, Sendable {
-    let id: Int
-    let title: String
-    let resource: String
-    static let list = [
-        Sample(id: 0, title: "末班渡船", resource: "last-ferry"),
-        Sample(id: 1, title: "风过芦原", resource: "reeds"),
-        Sample(id: 2, title: "山线来信", resource: "mountain-line")
-    ]
-}
-
 @MainActor
 final class BookStore: ObservableObject {
     let library: MobileLibrary
@@ -47,6 +36,12 @@ final class BookStore: ObservableObject {
     init() {
         let folder = URL.applicationSupportDirectory.appendingPathComponent("rRead", isDirectory: true)
         library = MobileLibrary(root: folder.path)
+        #if DEBUG && targetEnvironment(simulator)
+        if let documents = ProcessInfo.processInfo.environment["RREAD_UI_DOCUMENTS"] {
+            importTestDocuments(documents)
+            return
+        }
+        #endif
         home()
     }
 
@@ -79,20 +74,25 @@ final class BookStore: ObservableObject {
         }
     }
 
-    func sample(_ sample: Sample) {
+    #if DEBUG && targetEnvironment(simulator)
+    // The XCTest runner owns its test resources. No example text ships in the app.
+    private func importTestDocuments(_ documents: String) {
         work({ db in
-            guard let asset = Bundle.main.url(forResource: sample.resource, withExtension: "txt") else {
-                throw InputError.missingExample
-            }
+            let files = try JSONDecoder().decode([[String]].self, from: Data(documents.utf8))
             let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
             try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
             defer { try? FileManager.default.removeItem(at: dir) }
-            let url = dir.appendingPathComponent(sample.title).appendingPathExtension("txt")
-            try FileManager.default.copyItem(at: asset, to: url)
-            _ = try db.importBook(path: url.path)
+            for file in files where file.count == 2 {
+                guard !file[0].isEmpty, (file[0] as NSString).lastPathComponent == file[0],
+                      let data = Data(base64Encoded: file[1]) else { throw CocoaError(.fileReadCorruptFile) }
+                let url = dir.appendingPathComponent(file[0]).appendingPathExtension("txt")
+                try data.write(to: url)
+                try db.importDocument(url)
+            }
             return try db.books()
         }, apply: imported)
     }
+    #endif
 
     private func imported(_ list: [Book]) {
         filter = .all
@@ -114,7 +114,7 @@ final class BookStore: ObservableObject {
             work({ db in
                 let scoped = url.startAccessingSecurityScopedResource()
                 defer { if scoped { url.stopAccessingSecurityScopedResource() } }
-                _ = try db.importBook(path: url.path)
+                try db.importDocument(url)
                 return try db.books()
             }, apply: imported)
         }

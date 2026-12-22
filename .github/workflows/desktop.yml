@@ -36,7 +36,7 @@ jobs:
           WGPU_BACKEND: vulkan
         run: |
           xvfb-run -a bash -eu -c '
-            target/debug/rread examples/last-ferry.txt &
+            target/debug/rread tests/fixtures/last-ferry.txt &
             app=$!
             trap "kill $app 2>/dev/null || true" EXIT
             for n in {1..60}; do

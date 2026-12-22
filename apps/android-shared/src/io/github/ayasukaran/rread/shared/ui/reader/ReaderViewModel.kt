@@ -158,7 +158,6 @@ class ReaderViewModel(private val repo: ReaderRepository) : ViewModel() {
                     pending = config
                     mutable.update { it.copy(pendingServer = config.server) }
                 }
-            is Event.Sample -> add { repo.sample(event.index) }
             is Event.Confirm -> {
                 if (event.send) connection = pending
                 pending = null

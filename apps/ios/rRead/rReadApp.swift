@@ -20,6 +20,7 @@ private struct RootView: View {
     @State private var choosing = false
     @State private var config = false
     @State private var panel = false
+    @State private var about = false
 
     private var background: Color {
         if store.reading == nil { return night ? Color(rgb: 0x1C1E25) : Color(rgb: 0xFCFDFF) }
@@ -49,7 +50,7 @@ private struct RootView: View {
                 if let reading = store.reading {
                     ReadingView(store: store, reading: reading)
                 } else {
-                    Bookshelf(store: store)
+                    Bookshelf(store: store) { config = false; choosing = true }
                 }
             }
             if store.busy { ProgressView().accessibilityLabel("正在载入") }
@@ -70,6 +71,7 @@ private struct RootView: View {
         } message: {
             Text("将上传原件、书签与阅读位置，并下载此服务器上的书籍。连接仅在本次使用期间保留。\n\(store.pendingServer ?? "")")
         }
+        .sheet(isPresented: $about) { AboutReader() }
         .sheet(isPresented: $panel) {
             if let reading = store.reading { contents(reading) }
         }
@@ -91,6 +93,9 @@ private struct RootView: View {
             } else {
                 Text("我的书架").font(.title2.bold()).lineLimit(1)
                 Spacer(minLength: 4)
+                Button { about = true } label: {
+                    Label("帮助与隐私", systemImage: "info.circle")
+                }.labelStyle(.iconOnly).accessibilityIdentifier("about")
                 if store.connected {
                     Menu {
                         Button("同步书库") { store.sync() }
@@ -101,7 +106,7 @@ private struct RootView: View {
                 } else {
                     Button { config = true; choosing = true } label: {
                         Label("连接同步服务器", systemImage: "icloud")
-                    }.labelStyle(.iconOnly)
+                    }.labelStyle(.iconOnly).accessibilityIdentifier("connect")
                 }
             }
             Button { night.toggle() } label: {
@@ -110,7 +115,7 @@ private struct RootView: View {
             if store.reading == nil {
                 Button { config = false; choosing = true } label: {
                     Label("导入", systemImage: "plus")
-                }.buttonStyle(.borderedProminent)
+                }.buttonStyle(.borderedProminent).labelStyle(.iconOnly).accessibilityIdentifier("import")
             }
         }.font(.title3).frame(minHeight: 48)
     }
@@ -140,6 +145,35 @@ private struct RootView: View {
             }
             .navigationTitle(reading.book.title)
             .toolbar { Button("完成") { panel = false } }
+        }
+    }
+}
+
+private struct AboutReader: View {
+    @Environment(\.dismiss) private var dismiss
+    private let project = "https://github.com/Ran-Open-Source/rRead"
+
+    var body: some View {
+        NavigationStack {
+            List {
+                Section("开始阅读") {
+                    Text("点书架右上角的加号，从「文件」导入自己的 TXT、可重排 EPUB、CBZ 或图片 ZIP。rRead 不提供书源或公共书库。")
+                    Text("阅读时左右滑动翻页。点目录跳转章节或书签，点书签图标保存或移除当前位置。")
+                }
+                Section("隐私与数据") {
+                    Text("书籍、阅读进度和书签默认保存在本机。无广告、跟踪或第三方统计。系统备份由设备设置决定。")
+                    Text("同步可选。点云朵，选择自己服务器的 JSON 配置。确认后会上传整个书库，包含原件、书名、书签和进度，也会下载该服务器上的书。请仅使用你信任的服务器。")
+                    Text("在同步菜单点「断开连接」可停止后续同步。令牌仅供本次运行使用。断开或删除 App 不会清除服务器上的数据。")
+                    Link("完整隐私政策", destination: URL(string: "\(project)/blob/main/docs/privacy.md")!)
+                }
+                Section("关于 rRead") {
+                    LabeledContent("版本", value: Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "–")
+                    Link("使用帮助与反馈", destination: URL(string: "\(project)/blob/main/docs/support.md")!)
+                    Link("源代码与 AGPL-3.0 许可", destination: URL(string: project)!)
+                }
+            }
+            .navigationTitle("帮助与隐私")
+            .toolbar { Button("完成") { dismiss() }.accessibilityIdentifier("about-done") }
         }
     }
 }

@@ -102,11 +102,11 @@ struct Server: Decodable, Sendable {
 
 enum InputError: LocalizedError {
     case invalidServer
-    case missingExample
+    case notEnoughSpace
     var errorDescription: String? {
         switch self {
         case .invalidServer: return "请选择包含 HTTPS 服务地址 server 和有效 token 的 JSON。"
-        case .missingExample: return "样书未打包。"
+        case .notEnoughSpace: return "本机空间不足，无法保存这份文件。请腾出空间后重试。"
         }
     }
 }
@@ -126,6 +126,17 @@ extension MobileLibrary {
         let decoder = JSONDecoder()
         decoder.keyDecodingStrategy = .convertFromSnakeCase
         return try decoder.decode(type, from: Data(string.utf8))
+    }
+
+    func importDocument(_ url: URL) throws {
+        // Only query the destination volume and the file selected by the user.
+        if let bytes = try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize,
+           let space = try? URL.applicationSupportDirectory.resourceValues(
+               forKeys: [.volumeAvailableCapacityForImportantUsageKey]).volumeAvailableCapacityForImportantUsage,
+           Int64(bytes) > space {
+            throw InputError.notEnoughSpace
+        }
+        _ = try importBook(path: url.path)
     }
 
     func books() throws -> [Book] { try decode([Book].self, listBooks()) }

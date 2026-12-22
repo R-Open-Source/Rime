@@ -37,7 +37,6 @@ enum Action {
     Size(i32),
     Filter(u8),
     Resolve(bool),
-    Demo(usize),
     Sidebar,
     List(bool),
     Search,
@@ -288,26 +287,6 @@ impl Reader {
                     .ok();
                 })
                 .detach();
-            }
-            Action::Demo(n) => {
-                self.job(
-                    cx,
-                    move || {
-                        let dir = tempfile::tempdir()?;
-                        let (title, content) = ui::SAMPLES[n];
-                        let src = dir.path().join(format!("{title}.txt"));
-                        std::fs::write(&src, content)?;
-                        let mut lib = Library::open(root)?;
-                        lib.import(&src)?;
-                        lib.books()
-                    },
-                    |s, books| {
-                        s.books = books;
-                        s.filter = 0;
-                        s.search = Default::default();
-                        s.shelf_page = 0;
-                    },
-                );
             }
             Action::Night => self.appearance.night = !self.appearance.night,
             Action::Size(delta) => {

@@ -6,31 +6,36 @@ permissions:
 jobs:
   ios:
     runs-on: macos-15
-    timeout-minutes: 40
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-      - name: Build the shared library for ARM64 simulator and iPhone
+      - name: Select Xcode with an iOS 26 SDK
         run: |
+          xcode=$(ls -d /Applications/Xcode_26*.app | sort -V | tail -1)
+          if [[ -n "$xcode" ]]; then echo "DEVELOPER_DIR=$xcode/Contents/Developer" >> "$GITHUB_ENV"; fi
+      - name: Build the shared library for ARM64 simulator and device
+        run: |
+          xcodebuild -version
+          xcrun simctl list devices available
           rustup update stable --no-self-update
           rustup default stable
           rustup target add aarch64-apple-ios aarch64-apple-ios-sim
           ./scripts/ios.sh
-      - name: Compile for a physical device without signing
-        run: |
-          xcodebuild -quiet -project apps/ios/rRead.xcodeproj -scheme rRead \
-            -destination 'generic/platform=iOS' -configuration Release \
-            -derivedDataPath "$RUNNER_TEMP/ios-device" CODE_SIGNING_ALLOWED=NO build
-      - name: Run the reader on an iPhone simulator
-        run: |
-          phone=$(xcrun simctl list devices available -j | python3 -c '
-          import json,sys
-          devices=json.load(sys.stdin)["devices"]
-          print(next(item["udid"] for os,group in sorted(devices.items(), reverse=True)
-                     if ".iOS-" in os for item in group if item["name"].startswith("iPhone")))
-          ')
-          xcodebuild -project apps/ios/rRead.xcodeproj -scheme rRead \
-            -destination "platform=iOS Simulator,id=$phone" -configuration Debug \
-            -parallel-testing-enabled NO -derivedDataPath "$RUNNER_TEMP/ios-simulator" \
-            ONLY_ACTIVE_ARCH=YES test
+      - name: Archive the device app and check resources without signing
+        id: archive
+        run: ./scripts/ios-archive.sh "$RUNNER_TEMP/rRead.xcarchive"
+      - name: Verify reading, restart and upgrade on iPhone
+        run: ./scripts/ios-simulator.sh iphone
+      - name: Verify reading, restart and upgrade on iPad
+        if: ${{ !cancelled() && steps.archive.outcome == 'success' }}
+        run: ./scripts/ios-simulator.sh ipad
+      - name: Keep only the six screenshots of test documents
+        uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: rRead-screens
+          path: ${{ runner.temp }}/store-screens
+          if-no-files-found: warn
+          retention-days: 7

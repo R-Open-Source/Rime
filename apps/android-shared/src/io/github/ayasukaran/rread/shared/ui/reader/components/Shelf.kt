@@ -17,7 +17,7 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
-import io.github.ayasukaran.rread.shared.data.repository.samples
+import io.github.ayasukaran.rread.shared.DocumentPicker
 import io.github.ayasukaran.rread.shared.domain.model.Book
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -40,8 +40,8 @@ internal fun Shelf(state: ReaderUiState, dispatch: (Event) -> Unit, artwork: sus
     }
     val books = state.shelf
     val recent = books.firstOrNull { it.started } ?: books.firstOrNull()
-    if (spatial && state.books.isEmpty() && !state.busy) {
-        WideIntro(pictures, dispatch)
+    if (state.books.isEmpty() && !state.busy) {
+        EmptyShelf(pictures) { DocumentPicker.start(context, false) }
         return
     }
     LazyVerticalGrid(
@@ -50,20 +50,7 @@ internal fun Shelf(state: ReaderUiState, dispatch: (Event) -> Unit, artwork: sus
         verticalArrangement = Arrangement.spacedBy(18.dp),
         horizontalArrangement = Arrangement.spacedBy(if (spatial) 22.dp else 14.dp)
     ) {
-        if (state.books.isEmpty() && !state.busy) {
-            item(span = { GridItemSpan(maxLineSpan) }) {
-                Column(Modifier.padding(top = 24.dp, bottom = 12.dp)) {
-                    Label("从一篇短篇开始", size = 20, strong = true)
-                    Label("点封面试读，或导入自己的 TXT、EPUB、CBZ 和图片 ZIP。",
-                        Modifier.padding(top = 8.dp), 15, colors.secondary, lines = 3)
-                }
-            }
-            items(samples.size) { index ->
-                Jacket(samples[index].first, pictures.getOrNull(index), null, index, "试读") {
-                    dispatch(Event.Sample(index))
-                }
-            }
-        } else if (state.books.isNotEmpty()) {
+        if (state.books.isNotEmpty()) {
             if (recent != null) item(span = { GridItemSpan(maxLineSpan) }) {
                 val design = design(recent.title)
                 val base = covers[design]
@@ -117,39 +104,40 @@ internal fun Shelf(state: ReaderUiState, dispatch: (Event) -> Unit, artwork: sus
 }
 
 @Composable
-private fun WideIntro(pictures: List<Bitmap>, dispatch: (Event) -> Unit) {
+private fun EmptyShelf(pictures: List<Bitmap>, onImport: () -> Unit) {
     val colors = LocalPalette.current
+    val spatial = SpatialWindow.current
     BoxWithConstraints(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-        val cover = (maxHeight * .32f).coerceIn(106.dp, 194.dp)
-        Column(horizontalAlignment = Alignment.CenterHorizontally) {
-            Row(
-                horizontalArrangement = Arrangement.spacedBy(26.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
+        val spacing = if (spatial) 26.dp else 12.dp
+        val cover = minOf(maxHeight * .32f, (maxWidth - spacing * 2) / 2.75f, 194.dp)
+        Column(
+            modifier = Modifier.verticalScroll(rememberScrollState()).padding(vertical = 12.dp),
+            horizontalAlignment = Alignment.CenterHorizontally
+        ) {
+            Row(horizontalArrangement = Arrangement.spacedBy(spacing),
+                verticalAlignment = Alignment.CenterVertically) {
                 for (index in listOf(1, 0, 2)) {
                     val width = if (index == 0) cover else cover * .84f
-                    val title = samples[index].first
                     val shape = RoundedCornerShape(4.dp, 10.dp, 10.dp, 4.dp)
                     Box(Modifier.width(width).aspectRatio(.69f)
-                        .shadow(10.dp, shape).clip(shape).background(covers[index])
-                        .readableTarget { dispatch(Event.Sample(index)) }) {
+                        .shadow(10.dp, shape).clip(shape).background(covers[index])) {
                         pictures.getOrNull(index)?.let {
                             Image(it.asImageBitmap(), null, Modifier.matchParentSize(), contentScale = ContentScale.Crop)
                         }
-                        Label(title, Modifier.padding(horizontal = 12.dp, vertical = 21.dp),
-                            size = (width.value * .14f).toInt(), color = Color.White, strong = true, prose = true)
                     }
                 }
             }
-            Label("把想读的书带进来", Modifier.padding(top = 28.dp), 24, strong = true)
-            Label("点封面试读，也可以导入 TXT、EPUB、CBZ 或图片 ZIP。",
-                Modifier.padding(top = 8.dp), 16, colors.secondary)
+            Label("把想读的书带进来", Modifier.padding(top = 28.dp), if (spatial) 24 else 21, strong = true)
+            Label("支持 TXT、EPUB、CBZ 和图片 ZIP", Modifier.padding(top = 8.dp),
+                if (spatial) 16 else 14, colors.secondary, lines = 2)
+            Spacer(Modifier.height(20.dp))
+            Command("选择文件", true, true, onImport)
         }
     }
 }
 
-private fun design(title: String): Int = samples.indexOfFirst { it.first == title }.takeIf { it >= 0 }
-    ?: (title.toByteArray().fold(7uL) { acc, byte -> acc * 31uL + byte.toUByte().toULong() } % 3uL).toInt()
+private fun design(title: String): Int =
+    (title.toByteArray().fold(7uL) { acc, byte -> acc * 31uL + byte.toUByte().toULong() } % 3uL).toInt()
 
 @Composable
 private fun Jacket(
