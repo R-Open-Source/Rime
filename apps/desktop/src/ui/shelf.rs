@@ -31,11 +31,7 @@ fn meter(f: f32, c: u32, track: u32) -> Div {
         )
 }
 fn progress(b: &Book) -> f32 {
-    if b.revision == 0 && !b.dirty {
-        0.
-    } else {
-        (b.position.part + 1) as f32 / b.parts.max(1) as f32
-    }
+    b.progress
 }
 fn shadow() -> Vec<BoxShadow> {
     vec![

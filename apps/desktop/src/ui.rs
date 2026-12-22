@@ -194,7 +194,9 @@ impl Render for Reader {
             .size_full()
             .bg(rgb(p.window))
             .text_color(rgb(p.ink))
-            .font_family(".SystemUIFont")
+            .when(!cfg!(target_os = "linux"), |d| {
+                d.font_family(".SystemUIFont")
+            })
             .on_drop(
                 cx.listener(|s, paths: &ExternalPaths, _, cx| {
                     s.library(paths.paths().to_vec(), cx)

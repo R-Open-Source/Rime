@@ -136,3 +136,36 @@ fn malformed_books_do_not_create_shelf_entries() -> anyhow::Result<()> {
     assert_eq!(fs::read_dir(tmp.path().join("originals"))?.count(), 0);
     Ok(())
 }
+
+#[test]
+fn first_open_and_reflow_keep_the_real_anchor() -> anyhow::Result<()> {
+    let tmp = tempfile::tempdir()?;
+    let src = tmp.path().join("雪夜.txt");
+    fs::write(&src, "行人踩过积雪。\n".repeat(60))?;
+    let mut db = Library::open(tmp.path().join("library"))?;
+    let book = db.import(&src)?;
+    assert_eq!(book.parts, 1);
+    let first = db.page(&book.id, book.position, Layout::default())?;
+    assert_eq!(db.book(&book.id)?.progress, 0.);
+    db.displayed(&book.id, book.position, &first, false)?;
+    let opened = db.book(&book.id)?;
+    assert!(opened.dirty && opened.progress > 0. && opened.progress < 1.);
+    let anchor = first.next.unwrap();
+    let second = db.page(&book.id, anchor, Layout::default())?;
+    db.displayed(&book.id, anchor, &second, true)?;
+    let changed = db.page(
+        &book.id,
+        anchor,
+        Layout {
+            columns: 40,
+            rows: 15,
+        },
+    )?;
+    assert_ne!(anchor, changed.position);
+    db.displayed(&book.id, anchor, &changed, false)?;
+    let saved = db.book(&book.id)?;
+    assert_eq!(saved.position, anchor);
+    assert_eq!(saved.progress, changed.fraction);
+    assert!(saved.progress < 1.);
+    Ok(())
+}

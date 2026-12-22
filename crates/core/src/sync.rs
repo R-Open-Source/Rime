@@ -96,7 +96,7 @@ impl Library {
             binding == format!("{}#{}", remote.base, device.server),
             "服务器已改变"
         );
-        self.push_head(&remote, &self.book(id)?)?;
+        self.flush_progress(&remote, &self.book(id)?)?;
         self.push_marks(&remote, id)
     }
     pub fn sync(&mut self, cfg: &SyncConfig) -> Result<SyncReport> {
@@ -156,7 +156,7 @@ impl Library {
                     uploads.push((meta, up.offset));
                 }
             }
-            self.push_head(&remote, &b)?;
+            self.flush_progress(&remote, &b)?;
             self.push_marks(&remote, &b.id)?;
         }
         for (meta, offset) in uploads {
@@ -198,6 +198,18 @@ impl Library {
     fn record_uploaded(&self, id: &str) -> Result<()> {
         self.db
             .execute("INSERT OR IGNORE INTO uploaded(book) VALUES(?)", [id])?;
+        Ok(())
+    }
+    fn flush_progress(&mut self, remote: &Remote, book: &Book) -> Result<()> {
+        self.push_head(remote, book)?;
+        // A lost response leaves an older, idempotent operation in the outbox.
+        // Once acknowledged, send any newer offline position during this same sync.
+        if book.dirty {
+            let current = self.book(&book.id)?;
+            if current.dirty && current.conflict.is_none() {
+                self.push_head(remote, &current)?;
+            }
+        }
         Ok(())
     }
     fn upload(&self, r: &Remote, m: &Meta, start: u64, report: &mut SyncReport) -> Result<()> {
@@ -381,13 +393,34 @@ impl Library {
         for mark in &marks {
             self.validate(id, mark.position)?;
         }
+        let before = self.book(id)?;
+        let fraction = if !before.comic()
+            && !before.dirty
+            && before.conflict.is_none()
+            && before.revision < head.revision
+        {
+            Some(
+                self.page(id, head.position, crate::Layout::default())?
+                    .fraction,
+            )
+        } else {
+            None
+        };
         let tx = self.db.transaction()?;
         // Never rebase an unsent or disputed position when refreshing the shelf.
-        tx.execute(
+        let advanced = tx.execute(
             "UPDATE books SET part=?1,off=?2,revision=?3,touched=unixepoch('subsec')
             WHERE id=?4 AND NOT dirty AND remote_part IS NULL AND revision<?3",
             params![head.position.part, head.position.offset, head.revision, id],
         )?;
+        if advanced > 0
+            && let Some(fraction) = fraction
+        {
+            tx.execute(
+                "INSERT OR REPLACE INTO views(book,part,off,fraction) VALUES(?,?,?,?)",
+                params![id, head.position.part, head.position.offset, fraction],
+            )?;
+        }
         tx.execute("UPDATE books SET remote_part=?1,remote_off=?2,revision=?3 WHERE id=?4 AND remote_part IS NOT NULL AND revision<?3",
             params![head.position.part,head.position.offset,head.revision,id])?;
         for m in marks {

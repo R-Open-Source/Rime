@@ -167,7 +167,8 @@ async fn advance(
         .rows_affected()
             == 1;
         let conflict = p.position != b.head.position && (!new || p.base != b.head.revision);
-        if !conflict && p.position != b.head.position {
+        // Opening a one-page book is meaningful even when its first anchor is (0, 0).
+        if !conflict && (p.position != b.head.position || b.head.revision == 0) {
             b.head.revision += 1;
             b.head.position = p.position;
             query("UPDATE books SET location=$1,revision=$2 WHERE id=$3")

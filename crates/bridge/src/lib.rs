@@ -61,9 +61,8 @@ impl MobileLibrary {
                 },
             )
             .map_err(error)?;
-        if part.is_some() {
-            db.save(&id, at).map_err(error)?;
-        }
+        db.displayed(&id, at, &page, part.is_some())
+            .map_err(error)?;
         serde_json::to_string(&page).map_err(error)
     }
     pub fn contents(&self, id: String) -> Result<String> {
@@ -85,6 +84,15 @@ impl MobileLibrary {
                 .map_err(error)?,
         )
         .map_err(error)
+    }
+    pub fn send_reading(&self, server: String, token: String, id: String) -> Result<()> {
+        self.open()?
+            .send_reading(&SyncConfig { server, token }, &id)
+            .map_err(error)
+    }
+    pub fn cover(&self, id: String) -> Result<Option<Vec<u8>>> {
+        let db = self.open()?;
+        db.cover(&db.book(&id).map_err(error)?).map_err(error)
     }
     pub fn resolve(&self, id: String, use_local: bool) -> Result<()> {
         self.open()?.resolve(&id, use_local).map_err(error)

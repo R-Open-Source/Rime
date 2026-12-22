@@ -28,6 +28,7 @@ pub struct Book {
     pub position: Location,
     pub revision: i64,
     pub dirty: bool,
+    pub progress: f32,
     pub mark_count: u32,
     pub section: String,
     pub conflict: Option<Location>,
@@ -50,21 +51,36 @@ pub struct Library {
 }
 const FIELDS: &str = "id,title,format,bytes,parts,part,off,revision,dirty,remote_part,remote_off,
  (SELECT count(*) FROM marks WHERE book=books.id AND NOT deleted),
- (SELECT label FROM sections WHERE book=books.id AND n=books.part)";
+ (SELECT label FROM sections WHERE book=books.id AND n=books.part),
+ (SELECT fraction FROM views WHERE book=books.id AND part=books.part AND off=books.off)";
 fn read_book(r: &rusqlite::Row<'_>) -> rusqlite::Result<Book> {
     let other: Option<u32> = r.get(9)?;
+    let format: String = r.get(2)?;
+    let part: u32 = r.get(5)?;
+    let parts: u32 = r.get(4)?;
+    let dirty: bool = r.get(8)?;
+    let revision: i64 = r.get(7)?;
+    let progress = if revision == 0 && !dirty {
+        0.
+    } else {
+        r.get::<_, Option<f32>>(13)?.unwrap_or_else(|| {
+            let displayed = u32::from(matches!(format.as_str(), "cbz" | "zip"));
+            (part + displayed) as f32 / parts.max(1) as f32
+        })
+    };
     Ok(Book {
         id: r.get(0)?,
         title: r.get(1)?,
-        format: r.get(2)?,
+        format,
         bytes: r.get::<_, i64>(3)? as u64,
-        parts: r.get(4)?,
+        parts,
         position: Location {
-            part: r.get(5)?,
+            part,
             offset: r.get(6)?,
         },
-        revision: r.get(7)?,
-        dirty: r.get(8)?,
+        revision,
+        dirty,
+        progress,
         mark_count: r.get(11)?,
         section: r.get(12)?,
         conflict: other.map(|part| Location {
@@ -219,6 +235,26 @@ impl Library {
         self.validate(id, at)?;
         // One row is the current position and the durable, coalescing outbox.
         self.db.execute("UPDATE books SET part=?2,off=?3,seq=seq+1,dirty=1,touched=unixepoch('subsec') WHERE id=?1 AND (part<>?2 OR off<>?3)",params![id,at.part,at.offset])?;
+        Ok(())
+    }
+    /// Record only displayed pages, never a thumbnail or an off-screen preview.
+    /// A resize keeps the original anchor even if it now falls mid-page.
+    pub fn displayed(&self, id: &str, at: Location, page: &Page, moved: bool) -> Result<()> {
+        let tx = self.db.unchecked_transaction()?;
+        if moved {
+            self.save(id, at)?;
+        }
+        tx.execute(
+            "UPDATE books SET touched=unixepoch('subsec'),
+             seq=seq+(revision=0 AND NOT dirty), dirty=dirty OR revision=0
+             WHERE id=?1 AND part=?2 AND off=?3 AND remote_part IS NULL",
+            params![id, at.part, at.offset],
+        )?;
+        tx.execute(
+            "INSERT OR REPLACE INTO views(book,part,off,fraction) VALUES(?,?,?,?)",
+            params![id, at.part, at.offset, page.fraction],
+        )?;
+        tx.commit()?;
         Ok(())
     }
     fn validate(&self, id: &str, at: Location) -> Result<()> {

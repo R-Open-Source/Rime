@@ -20,3 +20,8 @@ CREATE TABLE IF NOT EXISTS marks(
 CREATE INDEX IF NOT EXISTS book_marks ON marks(book,part,off);
 CREATE TABLE IF NOT EXISTS outbox(book TEXT PRIMARY KEY REFERENCES books(id),payload TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS uploaded(book TEXT PRIMARY KEY REFERENCES books(id));
+-- A page fraction describes a specific layout. The portable anchor remains part/off.
+CREATE TABLE IF NOT EXISTS views(
+  book TEXT PRIMARY KEY REFERENCES books(id), part INTEGER NOT NULL, off INTEGER NOT NULL,
+  fraction REAL NOT NULL CHECK(fraction BETWEEN 0 AND 1)
+);

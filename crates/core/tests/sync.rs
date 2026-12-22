@@ -89,6 +89,25 @@ fn two_devices() -> anyhow::Result<()> {
     assert_eq!(a.book(id)?.position, pos(0));
     assert_eq!(a.book(id)?.revision, 3);
     assert_eq!(b.sync(&cfg)?.received_bytes, 0);
+    let comic = root.path().join("三帧.cbz");
+    let mut zip = zip::ZipWriter::new(fs::File::create(&comic)?);
+    for n in 1..=3 {
+        zip.start_file(format!("{n}.png"), zip::write::SimpleFileOptions::default())?;
+        zip.write_all(&[n; 25000])?;
+    }
+    zip.finish()?;
+    let comic = a.import(&comic)?;
+    let first = a.page(&comic.id, pos(0), Default::default())?;
+    a.displayed(&comic.id, pos(0), &first, false)?;
+    assert_eq!(a.sync(&cfg)?.sent_bytes, comic.bytes);
+    assert_eq!(b.sync(&cfg)?.received_bytes, comic.bytes);
+    assert_eq!(sha_file(&b.original(&comic.id)?)?, comic.id);
+    assert_eq!(b.book(&comic.id)?.revision, 1);
+    assert_eq!(b.book(&comic.id)?.progress, 1. / 3.);
+    b.save(&comic.id, pos(2))?;
+    b.send_reading(&cfg, &comic.id)?;
+    assert_eq!(a.sync(&cfg)?.received_bytes, 0);
+    assert_eq!(a.book(&comic.id)?.position, pos(2));
     assert!(
         a.sync(&SyncConfig {
             server: cfg.server,

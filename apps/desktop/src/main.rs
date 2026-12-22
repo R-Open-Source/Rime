@@ -194,17 +194,15 @@ impl Reader {
             cx,
             move || {
                 let lib = Library::open(root)?;
-                let mut book = lib.book(&id)?;
-                let page = lib.page(&id, at.unwrap_or(book.position), layout)?;
+                let anchor = at.unwrap_or(lib.book(&id)?.position);
+                let page = lib.page(&id, anchor, layout)?;
                 let image = page
                     .image
                     .as_deref()
                     .map(|p| decode(p, width))
                     .transpose()?;
-                if let Some(pos) = at {
-                    lib.save(&id, pos)?;
-                    book = lib.book(&id)?;
-                }
+                lib.displayed(&id, anchor, &page, at.is_some())?;
+                let book = lib.book(&id)?;
                 let marks = lib.marks(&id)?;
                 let toc = lib.contents(&id)?;
                 Ok(Reading {

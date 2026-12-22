@@ -1,0 +1,52 @@
+name: Desktop verification
+on: workflow_dispatch
+permissions:
+  contents: read
+
+jobs:
+  desktop:
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 55
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [ubuntu-24.04, windows-2025, macos-15]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Install native Linux dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y pkg-config libfontconfig-dev libfreetype-dev libwayland-dev \
+            libxkbcommon-dev libxkbcommon-x11-dev libxcb1-dev libvulkan-dev \
+            libxcb-shape0-dev libxcb-xfixes0-dev libasound2-dev fonts-noto-cjk \
+            xvfb xauth mesa-vulkan-drivers
+      - name: Select stable Rust
+        run: rustup update stable --no-self-update
+      - name: Test the shared library and protocol
+        run: cargo +stable test --workspace --locked
+      - name: Link the desktop executable
+        run: cargo +stable build --locked -p rread
+      - name: Open a sample with GPUI under X11
+        if: runner.os == 'Linux'
+        env:
+          RREAD_HOME: ${{ runner.temp }}/rread-demo
+          WGPU_BACKEND: vulkan
+        run: |
+          xvfb-run -a bash -eu -c '
+            target/debug/rread examples/last-ferry.txt &
+            app=$!
+            trap "kill $app 2>/dev/null || true" EXIT
+            for n in {1..60}; do
+              kill -0 "$app"
+              if compgen -G "$RREAD_HOME/originals/*" > /dev/null; then
+                sleep 2
+                kill -0 "$app"
+                exit 0
+              fi
+              sleep 1
+            done
+            exit 1
+          '
