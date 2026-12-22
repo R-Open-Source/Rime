@@ -9,6 +9,8 @@ use std::{
 
 mod appearance;
 mod art;
+#[cfg(target_os = "macos")]
+mod mac_menu;
 mod search;
 mod sync;
 mod ui;
@@ -392,6 +394,8 @@ fn main() -> Result<()> {
         .context("未找到数据目录")?;
     let paths = std::env::args_os().skip(1).map(PathBuf::from).collect();
     application().run(move |cx: &mut App| {
+        #[cfg(target_os = "macos")]
+        mac_menu::install(cx);
         cx.on_window_closed(|cx, _| {
             if cx.windows().is_empty() {
                 cx.quit()

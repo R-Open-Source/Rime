@@ -29,7 +29,12 @@ jobs:
         run: cargo +stable test --workspace --locked
       - name: Link the desktop executable
         run: cargo +stable build --locked -p rread
-      - name: Open a sample with GPUI under X11
+      - name: Verify a signed Sparkle delta with a temporary key
+        if: runner.os == 'macOS'
+        env:
+          RREAD_UPDATE_TEST_DEBUG: '1'
+        run: ./scripts/test-macos-updates.sh
+      - name: Open an imported test document with GPUI under X11
         if: runner.os == 'Linux'
         env:
           RREAD_HOME: ${{ runner.temp }}/rread-demo

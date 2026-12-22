@@ -82,10 +82,18 @@ pub(super) fn run(dest: Option<PathBuf>) -> Result<()> {
             240,
         ),
         ("contents", vec![Action::Night], 240),
+        ("empty", vec![Action::Home], 214),
     ] {
         for action in actions {
             cx.run_until_parked();
             window.update(&mut cx, |s, w, cx| s.perform(action, w, cx))?;
+        }
+        if name == "empty" {
+            cx.run_until_parked();
+            window.update(&mut cx, |s, _, cx| {
+                s.books.clear();
+                cx.notify();
+            })?;
         }
         for _ in 0..3 {
             cx.run_until_parked();
@@ -94,7 +102,7 @@ pub(super) fn run(dest: Option<PathBuf>) -> Result<()> {
             })?;
         }
         window.read_with(&cx, |r, _| {
-            assert_eq!(r.books.len(), 3);
+            assert_eq!(r.books.len(), if name == "empty" { 0 } else { 3 });
             assert_eq!(appearance::Appearance::load(&r.root), r.appearance);
             assert!(r.notice.is_empty(), "{}", r.notice);
             if edge == 240 {
