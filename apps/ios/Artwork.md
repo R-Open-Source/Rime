@@ -1,4 +1,4 @@
-# rRead app icon
+# Rime app icon
 
 The opaque iOS app icon is a single 1024 × 1024 asset. It appears on the Home Screen and in distribution metadata. It is not a toolbar button or a bookshelf logo.
 

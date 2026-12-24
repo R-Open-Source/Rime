@@ -135,7 +135,7 @@ fn check_scrolling(
     tmp: &Path,
     dest: Option<&Path>,
 ) -> Result<()> {
-    let input = std::env::var_os("RREAD_CHECK_DOCUMENT").map(PathBuf::from);
+    let input = std::env::var_os("RIME_CHECK_DOCUMENT").map(PathBuf::from);
     let external = input.is_some();
     let file = input.unwrap_or_else(|| tmp.join("滚动回归.txt"));
     if !external {
@@ -337,7 +337,7 @@ fn check_scrolling(
     for (name, bytes) in [
         (
             "1.png",
-            include_bytes!("../../ios/rRead/Assets.xcassets/AppIcon.appiconset/AppIcon.png")
+            include_bytes!("../../ios/Rime/Assets.xcassets/AppIcon.appiconset/AppIcon.png")
                 .as_slice(),
         ),
         (

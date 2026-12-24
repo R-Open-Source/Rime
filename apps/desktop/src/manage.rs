@@ -63,7 +63,7 @@ impl Reader {
         matches!(self.popup.as_ref().map(|p| &p.panel), Some(Panel::Rename))
     }
     pub(super) fn rename_valid(&self) -> bool {
-        !self.name.composing() && rread_core::valid_title(self.name.value.trim())
+        !self.name.composing() && rime_core::valid_title(self.name.value.trim())
     }
 
     pub(super) fn choose_action(&mut self, choice: Choice, w: &mut Window, cx: &mut Context<Self>) {

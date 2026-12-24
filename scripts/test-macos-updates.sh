@@ -2,12 +2,12 @@
 # Rehearse a signed, offline update. Never read or write a signing key in Keychain.
 set -euo pipefail
 cd "$(dirname "$0")/.."
-scratch=$(mktemp -d "${TMPDIR:-/tmp}/rread-check.XXXXXXXX")
+scratch=$(mktemp -d "${TMPDIR:-/tmp}/rime-check.XXXXXXXX")
 trap 'rm -rf "$scratch"' EXIT
-unset RREAD_MAC_IDENTITY
+unset RIME_MAC_IDENTITY
 bin=$(./scripts/sparkle.sh)/bin
-export RREAD_MAC_FEED=https://example.invalid/rRead/appcast.xml
-export RREAD_MAC_PRIVATE_KEY_FILE="$scratch/key"
+export RIME_MAC_FEED=https://example.invalid/Rime/appcast.xml
+export RIME_MAC_PRIVATE_KEY_FILE="$scratch/key"
 (
     umask 077
     swift - "$scratch" <<'SWIFT'
@@ -19,35 +19,35 @@ try key.rawRepresentation.base64EncodedData().write(to: dir.appendingPathCompone
 try key.publicKey.rawRepresentation.base64EncodedData().write(to: dir.appendingPathComponent("public"))
 SWIFT
 )
-RREAD_MAC_PUBLIC_KEY=$(cat "$scratch/public")
-export RREAD_MAC_PUBLIC_KEY
+RIME_MAC_PUBLIC_KEY=$(cat "$scratch/public")
+export RIME_MAC_PUBLIC_KEY
 mkdir -p "$scratch"/{first,second,rebuilt,feed,home/Library/Caches}
-export RREAD_BUILD_NUMBER=2 RREAD_MAC_OUTPUT_DIR="$scratch/build"
-if [[ "${RREAD_UPDATE_TEST_DEBUG:-}" == 1 ]]; then
+export RIME_BUILD_NUMBER=2 RIME_MAC_OUTPUT_DIR="$scratch/build"
+if [[ "${RIME_UPDATE_TEST_DEBUG:-}" == 1 ]]; then
     bundle=$(./scripts/macos.sh --debug)
 else
     bundle=$(./scripts/macos.sh)
 fi
-ditto "$bundle" "$scratch/second/rRead.app"
-first="$scratch/first/rRead.app"
-second="$scratch/second/rRead.app"
-rebuilt="$scratch/rebuilt/rRead.app"
+ditto "$bundle" "$scratch/second/Rime.app"
+first="$scratch/first/Rime.app"
+second="$scratch/second/Rime.app"
+rebuilt="$scratch/rebuilt/Rime.app"
 ditto "$second" "$first"
 if [[ $# -gt 0 ]]; then
     # Optional prior executable tests real binary differences in this isolated pair.
-    install -m755 "$1" "$first/Contents/MacOS/rRead"
+    install -m755 "$1" "$first/Contents/MacOS/Rime"
 fi
 plutil -replace CFBundleVersion -string 1 "$first/Contents/Info.plist"
 plutil -replace CFBundleShortVersionString -string 0.1.0 "$first/Contents/Info.plist"
 codesign --force --sign - "$first"
 codesign --verify --strict --deep "$first"
-otool -L "$second/Contents/MacOS/rRead" | grep -F '@rpath/Sparkle.framework'
+otool -L "$second/Contents/MacOS/Rime" | grep -F '@rpath/Sparkle.framework'
 for field in SURequireSignedFeed SUVerifyUpdateBeforeExtraction SURequireFeedBundleIdentifier; do
     [[ $(plutil -extract "$field" raw "$second/Contents/Info.plist") == true ]]
 done
-ditto -c -k --keepParent "$first" "$scratch/feed/rRead-1.zip"
-ditto -c -k --keepParent "$second" "$scratch/feed/rRead-2.zip"
-CFFIXED_USER_HOME="$scratch/home" ./scripts/macos-feed.sh "$scratch/feed" https://example.invalid/rRead/
+ditto -c -k --keepParent "$first" "$scratch/feed/Rime-1.zip"
+ditto -c -k --keepParent "$second" "$scratch/feed/Rime-2.zip"
+CFFIXED_USER_HOME="$scratch/home" ./scripts/macos-feed.sh "$scratch/feed" https://example.invalid/Rime/
 python3 - "$scratch/feed" "$bin/sign_update" "$scratch/key" <<'PY'
 from pathlib import Path
 from xml.etree import ElementTree as xml
@@ -66,7 +66,7 @@ full = latest.find("enclosure")
 delta = latest.find(ns + "deltas/enclosure")
 assert full is not None and delta is not None and delta.get(ns + "deltaFrom") == "1"
 for item in [full, delta]:
-    assert item.get("url").startswith("https://example.invalid/rRead/")
+    assert item.get("url").startswith("https://example.invalid/Rime/")
     name = Path(item.get("url")).name
     data = Path(feed, name)
     assert int(item.get("length")) == data.stat().st_size
@@ -119,7 +119,7 @@ if python3 scripts/replace-macos-app.py "$rebuilt" "$first" 2>"$scratch/downgrad
 fi
 grep 'newer build' "$scratch/downgrade"
 compare_bundles "$second" "$first"
-printf 'truncated' > "$rebuilt/Contents/MacOS/rRead"
+printf 'truncated' > "$rebuilt/Contents/MacOS/Rime"
 if python3 scripts/replace-macos-app.py "$rebuilt" "$first" 2>"$scratch/corrupt"; then
     echo "Damaged bundle should be refused" >&2
     exit 1

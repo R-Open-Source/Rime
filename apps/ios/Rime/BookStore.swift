@@ -37,10 +37,11 @@ final class BookStore: ObservableObject {
     var shelf: [Book] { books.filter(filter.includes) }
 
     init() {
+        // Keep the on-device library directory stable when upgrading from rRead.
         let folder = URL.applicationSupportDirectory.appendingPathComponent("rRead", isDirectory: true)
         library = MobileLibrary(root: folder.path)
         #if DEBUG && targetEnvironment(simulator)
-        if let documents = ProcessInfo.processInfo.environment["RREAD_UI_DOCUMENTS"] {
+        if let documents = ProcessInfo.processInfo.environment["RIME_UI_DOCUMENTS"] {
             importTestDocuments(documents)
             return
         }

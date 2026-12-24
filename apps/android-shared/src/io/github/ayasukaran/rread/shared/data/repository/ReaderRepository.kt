@@ -11,7 +11,7 @@ import java.io.InputStream
 import java.nio.file.Files
 import org.json.JSONArray
 import org.json.JSONObject
-import uniffi.rread_bridge.MobileLibrary
+import uniffi.rime_bridge.MobileLibrary
 
 // Intentionally not a data class. Never put the token in display state or logs.
 class Connection(val server: String, val token: String)

@@ -1,16 +1,17 @@
 [package]
-name = "rread"
+name = "rime"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
 authors.workspace = true
+repository.workspace = true
 
 [features]
 visual-tests = ["gpui_platform/test-support", "dep:zip"]
 
 [dependencies]
 anyhow.workspace = true
-rread-core.workspace = true
+rime-core.workspace = true
 gpui = "0.3.0"
 gpui_platform = {version = "0.3.0", features = ["font-kit", "runtime_shaders", "wayland", "x11"]}
 directories = "6"

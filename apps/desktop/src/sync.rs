@@ -1,6 +1,17 @@
 use super::*;
-use rread_core::SyncConfig;
+use rime_core::SyncConfig;
 use std::time::Duration;
+
+fn environment_config(get: impl Fn(&str) -> Option<String>) -> Option<SyncConfig> {
+    let server = get("RIME_SERVER");
+    let token = get("RIME_TOKEN");
+    let (server, token) = if server.is_none() && token.is_none() {
+        (get("RREAD_SERVER")?, get("RREAD_TOKEN")?)
+    } else {
+        (server?, token?)
+    };
+    Some(SyncConfig { server, token })
+}
 
 pub(super) struct Connection {
     pub config: Option<SyncConfig>,
@@ -26,10 +37,8 @@ impl Connection {
         }
     }
     pub fn new() -> Self {
-        let config = std::env::var("RREAD_SERVER")
-            .ok()
-            .zip(std::env::var("RREAD_TOKEN").ok())
-            .map(|(server, token)| SyncConfig { server, token });
+        // Never pair a token from one configuration with the other server.
+        let config = environment_config(|key| std::env::var(key).ok());
         Self {
             config,
             pending: None,
@@ -196,5 +205,34 @@ impl Reader {
         })
         .detach();
         cx.notify();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::environment_config;
+
+    #[test]
+    fn sync_uses_one_complete_pair_across_rename() {
+        let read = |env: &[(&str, &str)]| {
+            environment_config(|key| {
+                env.iter()
+                    .find(|(k, _)| *k == key)
+                    .map(|(_, v)| v.to_string())
+            })
+        };
+        let mut vars = vec![
+            ("RREAD_SERVER", "previous"),
+            ("RREAD_TOKEN", "previous-key"),
+        ];
+        assert_eq!(read(&vars).unwrap().server, "previous");
+        vars.push(("RIME_SERVER", "current"));
+        assert!(read(&vars).is_none());
+        vars.push(("RIME_TOKEN", "current-key"));
+        let config = read(&vars).unwrap();
+        assert_eq!(config.server, "current");
+        assert_eq!(config.token, "current-key");
+        vars.remove(2);
+        assert!(read(&vars).is_none());
     }
 }

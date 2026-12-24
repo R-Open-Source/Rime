@@ -44,7 +44,7 @@ def main():
         parser.error("已有 .env 或 sync.json，已保留原配置。请勿为重启服务重复生成密钥。")
     token = secrets.token_hex(32)
     password = secrets.token_hex(32)
-    write_new(env, f"POSTGRES_PASSWORD={password}\nRREAD_TOKEN={token}\n")
+    write_new(env, f"POSTGRES_PASSWORD={password}\nRIME_TOKEN={token}\n")
     payload = json.dumps({"server": args.server, "token": token}, indent=2)
     write_new(config, payload + "\n")
     print("已创建服务端 .env 和客户端 sync.json。请保密并分别备份。")

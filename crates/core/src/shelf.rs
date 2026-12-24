@@ -1,7 +1,7 @@
 //! Display names and recoverable shelf membership are independent of the
 //! immutable file, its imported name, its reading position, and its bookmarks.
 use super::*;
-use rread_protocol::{Meta, ShelfEdit, ShelfState, valid_title};
+use rime_protocol::{Meta, ShelfEdit, ShelfState, valid_title};
 
 fn field(edit: &ShelfEdit) -> &'static str {
     match edit {

@@ -1,7 +1,7 @@
 //! Blocking sync engine. Hosts run this on a worker, using a separate SQLite connection.
 use crate::{Book, FIELDS, Library, read_book, sha_file};
 use anyhow::{Context, Result, ensure};
-use rread_protocol::*;
+use rime_protocol::*;
 use rusqlite::{OptionalExtension, params};
 use serde::{Deserialize, Serialize};
 use std::{
@@ -155,7 +155,7 @@ impl Library {
         let pending = self.pending_shelf()?;
         ensure!(
             first.shelf_edits || pending.is_empty(),
-            "请升级 rRead 同步服务以同步书名和最近删除，本机修改已保留"
+            "请升级 Rime 同步服务以同步书名和最近删除，本机修改已保留"
         );
         let mut uploads = Vec::new();
         // Register originals and send small records before transferring any large files.

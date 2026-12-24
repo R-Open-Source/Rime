@@ -17,6 +17,7 @@ def check(condition, message):
 def archive(app):
     info = plistlib.loads((app / "Info.plist").read_bytes())
     check(info["CFBundleIdentifier"] == "io.github.ayasukaran.rread", "Unexpected bundle ID")
+    check(info["CFBundleDisplayName"] == "Rime" and info["CFBundleExecutable"] == "Rime", "Unexpected product name")
     check(info["CFBundleIcons"]["CFBundlePrimaryIcon"]["CFBundleIconName"] == "AppIcon", "Missing app icon")
     check(info.get("NSLocalNetworkUsageDescription"), "No local network explanation")
     check(not info.get("NSAppTransportSecurity", {}).get("NSAllowsArbitraryLoads"), "Global ATS exception")
@@ -26,8 +27,8 @@ def archive(app):
     check(not privacy["NSPrivacyTracking"], "Unexpected tracking declaration")
     check(not privacy["NSPrivacyCollectedDataTypes"], "Check data handling disclosures")
     check(len(privacy["NSPrivacyAccessedAPITypes"]) == 4, "Missing API declarations")
-    executable = (app / "rRead").read_bytes()
-    check(b"RREAD_UI_DOCUMENTS" not in executable, "Simulator fixture code found in Release")
+    executable = (app / "Rime").read_bytes()
+    check(b"RIME_UI_DOCUMENTS" not in executable, "Simulator fixture code found in Release")
     for document in Path("tests/fixtures").glob("*.txt"):
         check(not list(app.rglob(document.name)), "Unexpected test resource")
         check(document.read_bytes() not in executable, "Embedded test resource")
@@ -64,7 +65,7 @@ def screens(directory, output, model):
     manifest = json.loads((directory / "manifest.json").read_text())
     attachments = [entry for test in manifest for entry in test["attachments"]]
     for scene in ["reading", "contents", "shelf"]:
-        name = "rRead-" + scene
+        name = "Rime-" + scene
         match = [item for item in attachments if name in json.dumps(item)]
         check(len(match) == 1, f"Expected exactly one {name} attachment")
         image = directory / match[0]["exportedFileName"]

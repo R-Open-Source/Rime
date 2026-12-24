@@ -24,10 +24,10 @@ xcrun simctl boot "$sim"
 trap 'xcrun simctl shutdown "$sim" || true' EXIT
 xcrun simctl bootstatus "$sim" -b
 xcrun simctl status_bar "$sim" override --time 9:41 --batteryState charged --batteryLevel 100
-args=(-project apps/ios/rRead.xcodeproj -scheme rRead -destination "platform=iOS Simulator,id=$sim"
+args=(-project apps/ios/Rime.xcodeproj -scheme Rime -destination "platform=iOS Simulator,id=$sim"
     -configuration Debug -parallel-testing-enabled NO -derivedDataPath "$RUNNER_TEMP/ios-simulator"
     ONLY_ACTIVE_ARCH=YES)
-current=$(awk '/CURRENT_PROJECT_VERSION = / { print int($3); exit }' apps/ios/rRead.xcodeproj/project.pbxproj)
+current=$(awk '/CURRENT_PROJECT_VERSION = / { print int($3); exit }' apps/ios/Rime.xcodeproj/project.pbxproj)
 previous=$((current-1))
 (( previous > 0 ))
 # Keep CI logs small but retain the failed XCTest operation and control list.
@@ -55,7 +55,7 @@ version() {
 [[ $(version) == "$previous" ]]
 snapshot > "$base-before.json"
 xcodebuild -quiet "${args[@]}" CURRENT_PROJECT_VERSION="$current" build
-xcrun simctl install "$sim" "$RUNNER_TEMP/ios-simulator/Build/Products/Debug-iphonesimulator/rRead.app"
+xcrun simctl install "$sim" "$RUNNER_TEMP/ios-simulator/Build/Products/Debug-iphonesimulator/Rime.app"
 [[ $(version) == "$current" ]]
 xcrun simctl launch "$sim" "$bundle"
 sleep 3

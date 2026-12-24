@@ -1,16 +1,16 @@
 //! Run against a disposable, initially empty server. Only generated books are uploaded.
-use rread_core::{Library, Location, SyncConfig, sha_file};
-use rread_protocol::{BLOCK, Catalog, Meta, Progress, ShelfEdit, Upload, digest, encode};
+use rime_core::{Library, Location, SyncConfig, sha_file};
+use rime_protocol::{BLOCK, Catalog, Meta, Progress, ShelfEdit, Upload, digest, encode};
 use rusqlite::{Connection, params};
 use std::{env, fs, io::Write};
 use uuid::Uuid;
 
 #[test]
-#[ignore = "requires an empty disposable rRead server"]
+#[ignore = "requires an empty disposable Rime server"]
 fn sync_across_devices() -> anyhow::Result<()> {
     let cfg = SyncConfig {
-        server: env::var("RREAD_TEST_SERVER")?,
-        token: env::var("RREAD_TEST_TOKEN")?,
+        server: env::var("RIME_TEST_SERVER")?,
+        token: env::var("RIME_TEST_TOKEN")?,
     };
     let root = tempfile::tempdir()?;
     let name = root.path().join("读完以后.txt");
@@ -137,7 +137,7 @@ fn sync_across_devices() -> anyhow::Result<()> {
     let narrow = b.page(
         id,
         latest,
-        rread_core::Layout {
+        rime_core::Layout {
             columns: 14,
             rows: 6,
         },

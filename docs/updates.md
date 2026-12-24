@@ -23,9 +23,9 @@
 正式发行时才由维护者完成以下操作。
 
 1. 在受控 Mac 上运行 `"$(./scripts/sparkle.sh)/bin/generate_keys" --account io.github.ayasukaran.rread`。妥善保存钥匙串中的签名密钥和独立的安全备份。只将工具给出的公钥作为构建输入。
-2. 设置 `RREAD_MAC_FEED` 为长期维护的 HTTPS appcast.xml 地址，`RREAD_MAC_PUBLIC_KEY` 为对应公钥，`RREAD_MAC_IDENTITY` 为 Developer ID Application 签名身份，`RREAD_BUILD_NUMBER` 为递增的正整数。运行 `./scripts/macos.sh`。各架构需使用独立更新地址，或始终使用通用二进制。
-3. 验证签名、完整公证和装订，在干净的 Mac 上进行首次安装测试。签名后的包不得再改写内容。用 `ditto -c -k --keepParent` 将应用打包为 rRead-版本号.zip。将同一渠道的旧版和新版归档放入专用目录，不要把个人文件放在这里。
-4. 运行 `./scripts/macos-feed.sh 归档目录 https://downloads.example.org/rRead/`，把示例地址改为真实的下载目录。脚本使用指定钥匙串账户对更新目录、完整包和补丁签名。若改用外部签名文件，需通过 `RREAD_MAC_PRIVATE_KEY_FILE` 指定仅本人可读、位于项目和发布目录之外的文件。脚本不上传文件。
+2. 设置 `RIME_MAC_FEED` 为长期维护的 HTTPS appcast.xml 地址，`RIME_MAC_PUBLIC_KEY` 为对应公钥，`RIME_MAC_IDENTITY` 为 Developer ID Application 签名身份，`RIME_BUILD_NUMBER` 为递增的正整数。运行 `./scripts/macos.sh`。各架构需使用独立更新地址，或始终使用通用二进制。
+3. 验证签名、完整公证和装订，在干净的 Mac 上进行首次安装测试。签名后的包不得再改写内容。用 `ditto -c -k --keepParent` 将应用打包为 Rime-版本号.zip。将同一渠道的旧版和新版归档放入专用目录，不要把个人文件放在这里。
+4. 运行 `./scripts/macos-feed.sh 归档目录 https://downloads.example.org/Rime/`，把示例地址改为真实的下载目录。脚本使用指定钥匙串账户对更新目录、完整包和补丁签名。若改用外部签名文件，需通过 `RIME_MAC_PRIVATE_KEY_FILE` 指定仅本人可读、位于项目和发布目录之外的文件。脚本不上传文件。
 5. 在独立环境从上一正式版验收实际下载、用户确认、安装、重启和数据保留。核对每个资源的地址、版本及签名。先发布所有包和补丁，最后发布签名后的 appcast.xml。
 
 ## iPhone 与 iPad

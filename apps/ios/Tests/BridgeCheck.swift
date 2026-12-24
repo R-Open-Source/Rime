@@ -7,7 +7,7 @@ struct BridgeCheck {
         defer { try? FileManager.default.removeItem(at: folder) }
         let client = MobileLibrary(root: folder.path)
         let env = ProcessInfo.processInfo.environment
-        if let url = env["RREAD_TEST_SERVER"], let token = env["RREAD_TEST_TOKEN"] {
+        if let url = env["RIME_TEST_SERVER"], let token = env["RIME_TEST_TOKEN"] {
             let connection = Server(server: url, token: token)
             let report = try client.transfer(to: connection)
             let books = try client.books()

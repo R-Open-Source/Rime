@@ -7,10 +7,10 @@ final class ReaderUITests: XCTestCase {
         let app = XCUIApplication()
         addTeardownBlock { [weak self] in
             guard (self?.testRun?.failureCount ?? 0) > 0, app.state == .runningForeground else { return }
-            // Only rRead controls in this fixture app. Avoid keyboard and system UI dumps.
+            // Only Rime controls in this fixture app. Avoid keyboard and system UI dumps.
             let controls = app.descendants(matching: .any).allElementsBoundByIndex
                 .filter { !$0.identifier.isEmpty || $0.elementType == .button || $0.elementType == .menuItem }
-            print("rRead controls:", controls.prefix(35).map { "\($0.identifier) [\($0.label.prefix(40))]" })
+            print("Rime controls:", controls.prefix(35).map { "\($0.identifier) [\($0.label.prefix(40))]" })
         }
         app.launchArguments = ["-AppleLanguages", "(zh-Hans)", "-AppleLocale", "zh_CN"]
         app.launch()
@@ -29,7 +29,7 @@ final class ReaderUITests: XCTestCase {
             let path = try XCTUnwrap(Bundle(for: ReaderUITests.self).url(forResource: file, withExtension: "txt"))
             return [title, try Data(contentsOf: path).base64EncodedString()]
         }
-        app.launchEnvironment["RREAD_UI_DOCUMENTS"] = String(decoding: try JSONEncoder().encode(docs), as: UTF8.self)
+        app.launchEnvironment["RIME_UI_DOCUMENTS"] = String(decoding: try JSONEncoder().encode(docs), as: UTF8.self)
         app.launch()
         tap("resume", in: app)
         tap("contents", in: app)
@@ -68,7 +68,7 @@ final class ReaderUITests: XCTestCase {
         tap("restore-book", in: app)
         XCTAssertTrue(renamed.waitForExistence(timeout: 8))
         app.terminate()
-        app.launchEnvironment.removeValue(forKey: "RREAD_UI_DOCUMENTS")
+        app.launchEnvironment.removeValue(forKey: "RIME_UI_DOCUMENTS")
         app.launch()
         tap("resume", in: app)
         XCTAssertTrue(app.staticTexts["第二章  钥匙"].waitForExistence(timeout: 8))
@@ -95,7 +95,7 @@ final class ReaderUITests: XCTestCase {
             return XCTFail("Screenshot encoding failed")
         }
         let attachment = XCTAttachment(data: jpeg, uniformTypeIdentifier: "public.jpeg")
-        attachment.name = "rRead-\(name)"
+        attachment.name = "Rime-\(name)"
         attachment.lifetime = .keepAlways
         add(attachment)
     }

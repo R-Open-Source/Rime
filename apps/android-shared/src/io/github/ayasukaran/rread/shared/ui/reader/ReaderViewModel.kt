@@ -11,7 +11,7 @@ import io.github.ayasukaran.rread.shared.data.repository.*
 import io.github.ayasukaran.rread.shared.domain.model.*
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.*
-import uniffi.rread_bridge.ReaderException
+import uniffi.rime_bridge.ReaderException
 
 class ReaderViewModel(private val repo: ReaderRepository) : ViewModel() {
     private val mutable = MutableStateFlow(ReaderUiState())

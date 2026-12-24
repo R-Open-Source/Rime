@@ -1,4 +1,4 @@
-use rread_core::{Layout, Library, Location, sha_file};
+use rime_core::{Layout, Library, Location, sha_file};
 use std::{fs, io::Write, path::Path};
 
 fn archive(path: &Path, items: &[(&str, &str)]) {

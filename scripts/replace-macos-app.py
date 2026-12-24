@@ -1,4 +1,4 @@
-"""Exchange one verified, locally built rRead bundle on macOS. No downloads or library changes."""
+"""Exchange one verified, locally built Rime bundle on macOS. No downloads or library changes."""
 import ctypes
 import os
 from pathlib import Path
@@ -8,11 +8,11 @@ import sys
 
 
 def validate(bundle):
-    if bundle.is_symlink() or bundle.name != "rRead.app" or not bundle.is_dir():
-        raise SystemExit("Expected a local rRead.app directory")
+    if bundle.is_symlink() or bundle.name != "Rime.app" or not bundle.is_dir():
+        raise SystemExit("Expected a local Rime.app directory")
     with (bundle / "Contents" / "Info.plist").open("rb") as stream:
         info = plistlib.load(stream)
-    if info.get("CFBundleIdentifier") != "io.github.ayasukaran.rread" or info.get("CFBundleExecutable") != "rRead":
+    if info.get("CFBundleIdentifier") != "io.github.ayasukaran.rread" or info.get("CFBundleExecutable") != "Rime":
         raise SystemExit("Unexpected application identity")
     subprocess.run(["codesign", "--verify", "--strict", "--deep", bundle], check=True)
     return int(info["CFBundleVersion"])
@@ -30,7 +30,7 @@ def exchange(left, right):
 
 if __name__ == "__main__":
     source, destination = map(Path, sys.argv[1:])
-    if destination.name != "rRead.app" or destination.is_symlink() or source.resolve() == destination.resolve():
+    if destination.name != "Rime.app" or destination.is_symlink() or source.resolve() == destination.resolve():
         raise SystemExit("Invalid application destination")
     new_version = validate(source)
     if destination.exists():

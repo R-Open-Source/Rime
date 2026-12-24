@@ -37,15 +37,15 @@
 
 从已校验原件计算内容标识。重复导入相同内容会复用同一本书。启动时先确认服务身份。客户端上传分块被中断时重新登记，服务端丢弃未完成的尾块。下载先写私有临时文件，长度和摘要均匹配后才可进入书架。服务只应运行一个写入原件目录的实例。
 
-书籍、位置和书签由 PostgreSQL 短事务串行分配书库游标。设备在本地 SQLite 原子保存续读点和待上传状态，在网络请求前冻结本次操作。响应丢失可以使用同一操作 ID 重试。冲突时保留本机位置和远端候选，避免依赖设备时钟。请在更新或迁移之前一起备份 PostgreSQL 和 RREAD_DATA 原件目录，恢复后核对书库 ID 和原件摘要。
+书籍、位置和书签由 PostgreSQL 短事务串行分配书库游标。设备在本地 SQLite 原子保存续读点和待上传状态，在网络请求前冻结本次操作。响应丢失可以使用同一操作 ID 重试。冲突时保留本机位置和远端候选，避免依赖设备时钟。请在更新或迁移之前一起备份 PostgreSQL 和 RIME_DATA 原件目录，恢复后核对书库 ID 和原件摘要。
 
 ## 网络测试
 
-先用一个全新临时数据库和独立原件目录启动服务，确保无人使用该书库。客户端测试读取 RREAD_TEST_SERVER 和 RREAD_TEST_TOKEN 两个环境变量。测试会写入合成小说、漫画归档、进度和书签，请勿使用个人书库。
+先用一个全新临时数据库和独立原件目录启动服务，确保无人使用该书库。客户端测试读取 RIME_TEST_SERVER 和 RIME_TEST_TOKEN 两个环境变量。测试会写入合成小说、漫画归档、进度和书签，请勿使用个人书库。
 
 ~~~sh
-RREAD_TEST_SERVER=http://127.0.0.1:8686 RREAD_TEST_TOKEN="$RREAD_TOKEN" \
-  cargo test --locked -p rread-core --test sync -- --ignored --nocapture
+RIME_TEST_SERVER=http://127.0.0.1:8686 RIME_TEST_TOKEN="$RIME_TOKEN" \
+  cargo test --locked -p rime-core --test sync -- --ignored --nocapture
 ~~~
 
 预期包括拒绝错误摘要、从第一个块之后续传、书签删除、回读冲突在进程重开后仍保留、漫画首屏已读以及重复同步没有原件传输。漫画夹具用于测试归档字节和页序，图片解码另由客户端测试覆盖。

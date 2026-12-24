@@ -84,7 +84,7 @@ impl Reader {
 impl Drop for Reader {
     fn drop(&mut self) {
         if let Err(err) = self.progress.flush(&self.root) {
-            eprintln!("rRead: could not save the final reading position: {err}");
+            eprintln!("Rime: could not save the final reading position: {err}");
         }
     }
 }

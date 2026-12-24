@@ -17,7 +17,7 @@ import org.junit.Assert.*
 import org.junit.Assume.assumeTrue
 import org.junit.Rule
 import org.junit.Test
-import uniffi.rread_bridge.MobileLibrary
+import uniffi.rime_bridge.MobileLibrary
 import java.io.File
 import java.nio.file.Files
 

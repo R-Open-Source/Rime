@@ -1,3 +1,6 @@
+# Preserve existing default volume names after the checkout is renamed.
+name: rread
+
 services:
   database:
     image: postgres:17-alpine
@@ -22,7 +25,7 @@ services:
         condition: service_healthy
     environment:
       DATABASE_URL: postgresql://rread:${POSTGRES_PASSWORD:?Missing PostgreSQL password}@database:5432/rread
-      RREAD_TOKEN: ${RREAD_TOKEN:?Missing rRead token}
+      RIME_TOKEN: ${RIME_TOKEN:-${RREAD_TOKEN:?Missing Rime token}}
     ports:
       - "127.0.0.1:8686:8686"
     volumes:

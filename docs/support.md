@@ -1,6 +1,6 @@
-# rRead 使用帮助
+# Rime 使用帮助
 
-rRead 是个人文件阅读器。应用没有自带书籍、书源搜索、公共书库或图书商店。
+Rime 是个人文件阅读器。应用没有自带书籍、书源搜索、公共书库或图书商店。
 
 ## 从自己的文件开始
 
@@ -38,6 +38,6 @@ rRead 是个人文件阅读器。应用没有自带书籍、书源搜索、公�
 
 ## 联系维护者
 
-通过 [GitHub Issues](https://github.com/Ran-Open-Source/rRead/issues/new) 联系 rRead 维护者，可附系统与应用版本、文件格式、错误提示和复现步骤。该页面公开可见，请不要上传书籍、令牌、服务器地址或其他个人信息。可用不含个人内容的自制小文件复现。
+通过 [GitHub Issues](https://github.com/R-Open-Source/Rime/issues/new) 联系 Rime 维护者，可附系统与应用版本、文件格式、错误提示和复现步骤。该页面公开可见，请不要上传书籍、令牌、服务器地址或其他个人信息。可用不含个人内容的自制小文件复现。
 
-[隐私政策](privacy.md) · [项目主页](https://github.com/Ran-Open-Source/rRead)
+[隐私政策](privacy.md) · [项目主页](https://github.com/R-Open-Source/Rime)

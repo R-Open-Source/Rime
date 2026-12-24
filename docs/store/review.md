@@ -11,7 +11,7 @@ The release build is a native viewer for files selected by the user. It includes
 
 ## Optional private sync
 
-The developer does not operate a sync service for customers. Users may run an instance of the open-source rRead server. A server represents one private library. Reviewers should only use the isolated instance and test files supplied for review.
+The developer does not operate a sync service for customers. Users may run an instance of the open-source Rime server. A server represents one private library. Reviewers should only use the isolated instance and test files supplied for review.
 
 Tap the cloud icon on the shelf and select the review JSON from Files. Confirm the server address before continuing. This uploads the entire local test library and downloads the files from that private server. Bookmarks and reading positions are also synchronised. The sync menu offers “断开连接” to disconnect. The connection is held only during this app session. A local network permission prompt may appear when the chosen instance is on a local network.
 

@@ -34,25 +34,25 @@ jobs:
       - name: Test the shared library and protocol
         run: cargo +stable test --workspace --locked
       - name: Link the desktop executable
-        run: cargo +stable build --locked -p rread
+        run: cargo +stable build --locked -p rime
       - name: Verify a signed Sparkle delta with a temporary key
         if: runner.os == 'macOS'
         env:
-          RREAD_UPDATE_TEST_DEBUG: '1'
+          RIME_UPDATE_TEST_DEBUG: '1'
         run: ./scripts/test-macos-updates.sh
       - name: Open an imported test document with GPUI under X11
         if: runner.os == 'Linux'
         env:
-          RREAD_HOME: ${{ runner.temp }}/rread-demo
+          RIME_HOME: ${{ runner.temp }}/rime-demo
           WGPU_BACKEND: vulkan
         run: |
           xvfb-run -a bash -eu -c '
-            target/debug/rread tests/fixtures/last-ferry.txt &
+            target/debug/rime tests/fixtures/last-ferry.txt &
             app=$!
             trap "kill $app 2>/dev/null || true" EXIT
             for n in {1..60}; do
               kill -0 "$app"
-              if compgen -G "$RREAD_HOME/originals/*" > /dev/null; then
+              if compgen -G "$RIME_HOME/originals/*" > /dev/null; then
                 sleep 2
                 kill -0 "$app"
                 exit 0

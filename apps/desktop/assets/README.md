@@ -1,6 +1,6 @@
 # Cover art
 
-The fallback covers use an original triptych generated for rRead with the built-in image generation tool. The application sets book titles itself and prioritizes an EPUB cover or the first page of a comic when available.
+The fallback covers use an original triptych generated for Rime with the built-in image generation tool. The application sets book titles itself and prioritizes an EPUB cover or the first page of a comic when available.
 
 ## Generation prompt
 

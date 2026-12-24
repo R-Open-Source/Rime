@@ -7,8 +7,8 @@ case "${1:-}" in
 esac
 
 # The PICO CLI may need a newer Studio runtime. Scope Gradle's JDK to this process.
-if [[ -n "${RREAD_GRADLE_JAVA_HOME:-}" ]]; then
-    export JAVA_HOME="$RREAD_GRADLE_JAVA_HOME"
+if [[ -n "${RIME_GRADLE_JAVA_HOME:-}" ]]; then
+    export JAVA_HOME="$RIME_GRADLE_JAVA_HOME"
 elif [[ "$(uname -s)" == Darwin ]]; then
     major=0
     if [[ -r "${JAVA_HOME:-}/release" ]]; then

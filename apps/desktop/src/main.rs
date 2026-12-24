@@ -1,7 +1,7 @@
 use anyhow::{Context as _, Result, ensure};
 use gpui::{prelude::*, *};
 use gpui_platform::application;
-use rread_core::{Book, Bookmark, Layout, Library, Location, Page};
+use rime_core::{Book, Bookmark, Layout, Library, Location, Page};
 use std::{
     path::{Path, PathBuf},
     sync::Arc,
@@ -24,7 +24,7 @@ struct Reading {
     book: Book,
     page: Page,
     marks: Vec<Bookmark>,
-    toc: Arc<rread_core::Outline>,
+    toc: Arc<rime_core::Outline>,
     image: Option<Arc<RenderImage>>,
 }
 #[derive(Clone)]
@@ -497,16 +497,29 @@ fn decode(path: &Path, width: u32) -> Result<Arc<RenderImage>> {
     Ok(Arc::new(RenderImage::new(vec![image::Frame::new(rgba)])))
 }
 
+// Open an existing library in place so its database, originals and preferences stay together.
+fn library_root(legacy: PathBuf, current: PathBuf) -> PathBuf {
+    if legacy.join("library.sqlite3").is_file() && !current.join("library.sqlite3").is_file() {
+        legacy
+    } else {
+        current
+    }
+}
+
 fn main() -> Result<()> {
     #[cfg(feature = "visual-tests")]
     if std::env::args_os().nth(1).as_deref() == Some(std::ffi::OsStr::new("--check-appearance")) {
         return visual::run(std::env::args_os().nth(2).map(PathBuf::from));
     }
-    let root = std::env::var_os("RREAD_HOME")
+    let root = std::env::var_os("RIME_HOME")
+        .or_else(|| std::env::var_os("RREAD_HOME"))
         .map(PathBuf::from)
         .or_else(|| {
-            directories::ProjectDirs::from("io", "AyasukaRan", "rRead")
-                .map(|d| d.data_local_dir().to_path_buf())
+            let data = |name| {
+                directories::ProjectDirs::from("io", "AyasukaRan", name)
+                    .map(|d| d.data_local_dir().to_path_buf())
+            };
+            Some(library_root(data("rRead")?, data("Rime")?))
         })
         .context("未找到数据目录")?;
     let paths = std::env::args_os().skip(1).map(PathBuf::from).collect();
@@ -526,7 +539,7 @@ fn main() -> Result<()> {
                 window_bounds: Some(WindowBounds::Windowed(bounds)),
                 window_min_size: Some(size(px(720.), px(560.))),
                 titlebar: Some(TitlebarOptions {
-                    title: Some("rRead".into()),
+                    title: Some("Rime".into()),
                     appears_transparent: cfg!(target_os = "macos"),
                     traffic_light_position: Some(point(px(20.), px(21.))),
                 }),
@@ -538,4 +551,30 @@ fn main() -> Result<()> {
         cx.activate(true);
     });
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::library_root;
+    use rime_core::Library;
+
+    #[test]
+    fn rename_reopens_an_existing_library_without_copying_or_merging() -> anyhow::Result<()> {
+        let temp = tempfile::tempdir()?;
+        let old = temp.path().join("rRead");
+        let new = temp.path().join("Rime");
+        let root = || library_root(old.clone(), new.clone());
+        assert_eq!(root(), new);
+        let file = temp.path().join("sample.txt");
+        std::fs::write(&file, "第一章 灯\n夜里又下起了雨。")?;
+        let book = Library::open(&old)?.import(file)?;
+        assert_eq!(root(), old);
+        assert_eq!(Library::open(root())?.books()?[0].id, book.id);
+        assert!(!new.exists());
+        Library::open(&new)?;
+        assert_eq!(root(), new);
+        assert!(Library::open(root())?.books()?.is_empty());
+        assert_eq!(Library::open(&old)?.books()?[0].id, book.id);
+        Ok(())
+    }
 }

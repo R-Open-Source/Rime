@@ -6,12 +6,12 @@ COPY Cargo.toml Cargo.lock ./
 COPY crates crates
 COPY server server
 COPY apps/desktop apps/desktop
-RUN cargo build --locked --release -p rread-server
+RUN cargo build --locked --release -p rime-server
 
 FROM debian:bookworm-slim
 RUN install -d -m 0700 -o 10001 -g 10001 /library
-COPY --from=build /src/target/release/rread-server /usr/local/bin/rread-server
-ENV RREAD_BIND=0.0.0.0:8686 RREAD_DATA=/library
+COPY --from=build /src/target/release/rime-server /usr/local/bin/rime-server
+ENV RIME_BIND=0.0.0.0:8686 RIME_DATA=/library
 USER 10001:10001
 EXPOSE 8686
-ENTRYPOINT ["/usr/local/bin/rread-server"]
+ENTRYPOINT ["/usr/local/bin/rime-server"]

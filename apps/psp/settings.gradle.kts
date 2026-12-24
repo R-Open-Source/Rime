@@ -27,6 +27,6 @@ dependencyResolutionManagement {
     }
 }
 
-rootProject.name = "rRead"
+rootProject.name = "Rime"
 
 include(":app")

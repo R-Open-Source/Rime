@@ -19,7 +19,7 @@ use std::{
 pub use sync::{SyncConfig, SyncReport};
 use uuid::Uuid;
 
-pub use rread_protocol::{BLOCK, Location, valid_title};
+pub use rime_protocol::{BLOCK, Location, valid_title};
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Book {

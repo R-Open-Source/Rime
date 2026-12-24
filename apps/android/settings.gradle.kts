@@ -12,5 +12,5 @@ dependencyResolutionManagement {
         mavenCentral()
     }
 }
-rootProject.name = "rReadAndroid"
+rootProject.name = "RimeAndroid"
 include(":app")

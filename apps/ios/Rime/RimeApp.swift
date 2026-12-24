@@ -168,13 +168,13 @@ private struct RootView: View {
 
 private struct AboutReader: View {
     @Environment(\.dismiss) private var dismiss
-    private let project = "https://github.com/Ran-Open-Source/rRead"
+    private let project = "https://github.com/R-Open-Source/Rime"
 
     var body: some View {
         NavigationStack {
             List {
                 Section("开始阅读") {
-                    Text("点书架右上角的加号，从「文件」导入自己的 TXT、可重排 EPUB、CBZ 或图片 ZIP。rRead 不提供书源或公共书库。")
+                    Text("点书架右上角的加号，从「文件」导入自己的 TXT、可重排 EPUB、CBZ 或图片 ZIP。Rime 不提供书源或公共书库。")
                     Text("点书籍旁的更多按钮或长按封面，可修改书名或删除。删除后可在「最近删除」中恢复。改名、删除和恢复会在同步时应用到其他设备，不改写导入时选择的文件。")
                     Text("阅读时左右滑动翻页。点目录跳转章节或书签，点书签图标保存或移除当前位置。")
                 }
@@ -184,7 +184,7 @@ private struct AboutReader: View {
                     Text("在同步菜单点「断开连接」可停止后续同步。令牌仅供本次运行使用。断开或删除 App 不会清除服务器上的数据。")
                     Link("完整隐私政策", destination: URL(string: "\(project)/blob/main/docs/privacy.md")!)
                 }
-                Section("关于 rRead") {
+                Section("关于 Rime") {
                     LabeledContent("版本", value: Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "–")
                     Link("使用帮助与反馈", destination: URL(string: "\(project)/blob/main/docs/support.md")!)
                     Link("源代码与 AGPL-3.0 许可", destination: URL(string: project)!)

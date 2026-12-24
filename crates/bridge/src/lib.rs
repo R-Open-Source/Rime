@@ -1,6 +1,6 @@
 //! Swift/Kotlin entry point. Each call runs on a host worker with its own SQLite handle.
 //! Page payloads point to local files, so decoded image buffers stay on the host.
-use rread_core::{Layout, Library, Location, SyncConfig};
+use rime_core::{Layout, Library, Location, SyncConfig};
 use std::path::PathBuf;
 
 uniffi::setup_scaffolding!();

@@ -1,9 +1,10 @@
 [package]
-name = "rread-core"
+name = "rime-core"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
 authors.workspace = true
+repository.workspace = true
 
 [dependencies]
 anyhow.workspace = true
@@ -11,7 +12,7 @@ serde.workspace = true
 serde_json.workspace = true
 sha2.workspace = true
 uuid.workspace = true
-rread-protocol.workspace = true
+rime-protocol.workspace = true
 rusqlite = {version = "0.44", features = ["bundled"]}
 encoding_rs = "0.8"
 encoding_rs_io = "0.1"

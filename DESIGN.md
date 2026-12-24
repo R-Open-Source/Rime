@@ -1,4 +1,4 @@
-# rRead 设计草案
+# Rime 设计草案
 
 本文记录目标和取舍，当前交付范围见 [README](README.md)。
 

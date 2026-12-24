@@ -14,9 +14,9 @@ case "${1:-all}" in
     *) echo "Usage: $0 [device|simulator|all]" >&2; exit 1 ;;
 esac
 for triple in "${targets[@]}"; do
-    cargo build --locked --release -p rread-bridge --lib --target "$triple"
+    cargo build --locked --release -p rime-bridge --lib --target "$triple"
     dest="apps/generated/ios/$triple"
     mkdir -p "$dest"
-    cp "${CARGO_TARGET_DIR:-target}/$triple/release/librread_bridge.a" "$dest/"
+    cp "${CARGO_TARGET_DIR:-target}/$triple/release/librime_bridge.a" "$dest/"
 done
-printf 'Ready: %s/apps/ios/rRead.xcodeproj\n' "$PWD"
+printf 'Ready: %s/apps/ios/Rime.xcodeproj\n' "$PWD"

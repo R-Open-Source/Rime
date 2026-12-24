@@ -23,15 +23,15 @@ jobs:
         run: |
           curl --fail --retry 12 --retry-connrefused --retry-delay 1 http://127.0.0.1:8686/health
           . ./.env
-          export RREAD_TEST_SERVER=http://127.0.0.1:8686 RREAD_TEST_TOKEN="$RREAD_TOKEN"
-          cargo test --locked -p rread-core --test sync -- --ignored --nocapture
+          export RIME_TEST_SERVER=http://127.0.0.1:8686 RIME_TEST_TOKEN="$RIME_TOKEN"
+          cargo test --locked -p rime-core --test sync -- --ignored --nocapture
       - name: Recreate both containers and verify the original files
         run: |
           docker compose down
           docker compose up --wait
           curl --fail --retry 12 --retry-connrefused --retry-delay 1 http://127.0.0.1:8686/health
           . ./.env
-          curl --fail -s -H "Authorization: Bearer $RREAD_TOKEN" http://127.0.0.1:8686/v1/books?after=0 \
+          curl --fail -s -H "Authorization: Bearer $RIME_TOKEN" http://127.0.0.1:8686/v1/books?after=0 \
             | jq -e '.items | length == 2 and all(.ready)'
           docker compose exec -T reader sh -ec 'cd /library; set -- *; test "$#" -eq 2; for f in "$@"; do
              test "${#f}" -eq 64

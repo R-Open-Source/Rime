@@ -7,22 +7,22 @@ archive="${1:?Specify a new .xcarchive output path}"
 sdk=$(xcrun --sdk iphoneos --show-sdk-version)
 [[ ${sdk%%.*} -ge 26 ]] || { echo "Use Xcode with an iOS 26 or newer SDK" >&2; exit 1; }
 args=(CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO)
-if [[ -n "${RREAD_SIGNING_TEAM:-}" ]]; then
-    args=(DEVELOPMENT_TEAM="$RREAD_SIGNING_TEAM")
+if [[ -n "${RIME_SIGNING_TEAM:-}" ]]; then
+    args=(DEVELOPMENT_TEAM="$RIME_SIGNING_TEAM")
 fi
-if [[ -n "${RREAD_BUILD_NUMBER:-}" ]]; then
-    [[ "$RREAD_BUILD_NUMBER" =~ ^[1-9][0-9]*$ ]] || { echo "Invalid build number" >&2; exit 2; }
-    args+=("CURRENT_PROJECT_VERSION=$RREAD_BUILD_NUMBER")
+if [[ -n "${RIME_BUILD_NUMBER:-}" ]]; then
+    [[ "$RIME_BUILD_NUMBER" =~ ^[1-9][0-9]*$ ]] || { echo "Invalid build number" >&2; exit 2; }
+    args+=("CURRENT_PROJECT_VERSION=$RIME_BUILD_NUMBER")
 fi
-xcodebuild -quiet -project apps/ios/rRead.xcodeproj -scheme rRead \
+xcodebuild -quiet -project apps/ios/Rime.xcodeproj -scheme Rime \
     -destination 'generic/platform=iOS' -configuration Release \
     -archivePath "$archive" -derivedDataPath "${RUNNER_TEMP:-target}/ios-device" \
     "${args[@]}" archive
-app="$archive/Products/Applications/rRead.app"
+app="$archive/Products/Applications/Rime.app"
 plutil -lint "$app/Info.plist" "$app/PrivacyInfo.xcprivacy"
-xcrun lipo "$app/rRead" -verify_arch arm64
+xcrun lipo "$app/Rime" -verify_arch arm64
 python3 scripts/ios-check.py archive "$app"
-if [[ -n "${RREAD_SIGNING_TEAM:-}" ]]; then
+if [[ -n "${RIME_SIGNING_TEAM:-}" ]]; then
     codesign --verify --deep --strict "$app"
     echo "Local archive signed with the configured team. Check distribution signing in Organizer."
 else

@@ -15,9 +15,9 @@
             <BuildableReference
                BuildableIdentifier = "primary"
                BlueprintIdentifier = "8966CC2FF78C76BBFA0CEAB6"
-               BuildableName = "rRead.app"
-               BlueprintName = "rRead"
-               ReferencedContainer = "container:rRead.xcodeproj">
+               BuildableName = "Rime.app"
+               BlueprintName = "Rime"
+               ReferencedContainer = "container:Rime.xcodeproj">
             </BuildableReference>
          </BuildActionEntry>
          <BuildActionEntry
@@ -29,9 +29,9 @@
             <BuildableReference
                BuildableIdentifier = "primary"
                BlueprintIdentifier = "3EB86126CA13ACA88E715E07"
-               BuildableName = "rReadUITests.xctest"
-               BlueprintName = "rReadUITests"
-               ReferencedContainer = "container:rRead.xcodeproj">
+               BuildableName = "RimeUITests.xctest"
+               BlueprintName = "RimeUITests"
+               ReferencedContainer = "container:Rime.xcodeproj">
             </BuildableReference>
          </BuildActionEntry>
       </BuildActionEntries>
@@ -45,9 +45,9 @@
          <BuildableReference
             BuildableIdentifier = "primary"
             BlueprintIdentifier = "8966CC2FF78C76BBFA0CEAB6"
-            BuildableName = "rRead.app"
-            BlueprintName = "rRead"
-            ReferencedContainer = "container:rRead.xcodeproj">
+            BuildableName = "Rime.app"
+            BlueprintName = "Rime"
+            ReferencedContainer = "container:Rime.xcodeproj">
          </BuildableReference>
       </MacroExpansion>
       <Testables>
@@ -56,9 +56,9 @@
             <BuildableReference
                BuildableIdentifier = "primary"
                BlueprintIdentifier = "3EB86126CA13ACA88E715E07"
-               BuildableName = "rReadUITests.xctest"
-               BlueprintName = "rReadUITests"
-               ReferencedContainer = "container:rRead.xcodeproj">
+               BuildableName = "RimeUITests.xctest"
+               BlueprintName = "RimeUITests"
+               ReferencedContainer = "container:Rime.xcodeproj">
             </BuildableReference>
          </TestableReference>
       </Testables>
@@ -78,9 +78,9 @@
          <BuildableReference
             BuildableIdentifier = "primary"
             BlueprintIdentifier = "8966CC2FF78C76BBFA0CEAB6"
-            BuildableName = "rRead.app"
-            BlueprintName = "rRead"
-            ReferencedContainer = "container:rRead.xcodeproj">
+            BuildableName = "Rime.app"
+            BlueprintName = "Rime"
+            ReferencedContainer = "container:Rime.xcodeproj">
          </BuildableReference>
       </BuildableProductRunnable>
    </LaunchAction>
@@ -95,9 +95,9 @@
          <BuildableReference
             BuildableIdentifier = "primary"
             BlueprintIdentifier = "8966CC2FF78C76BBFA0CEAB6"
-            BuildableName = "rRead.app"
-            BlueprintName = "rRead"
-            ReferencedContainer = "container:rRead.xcodeproj">
+            BuildableName = "Rime.app"
+            BlueprintName = "Rime"
+            ReferencedContainer = "container:Rime.xcodeproj">
          </BuildableReference>
       </BuildableProductRunnable>
    </ProfileAction>

@@ -1,4 +1,4 @@
-//! Self-hosted rRead server. A deployment is a single private library.
+//! Self-hosted Rime server. A deployment is a single private library.
 mod files;
 use anyhow::{Context, ensure};
 use axum::{
@@ -9,7 +9,7 @@ use axum::{
     response::{IntoResponse, Response},
     routing::{get, put},
 };
-use rread_protocol::*;
+use rime_protocol::*;
 use serde::Deserialize;
 use serde_json::Value;
 use sha2::{Digest, Sha256};
@@ -44,7 +44,7 @@ const MISSING: Error = Error(StatusCode::NOT_FOUND, "unknown book");
 const CONFLICT: Error = Error(StatusCode::CONFLICT, "version conflict");
 impl<E: Into<anyhow::Error>> From<E> for Error {
     fn from(e: E) -> Self {
-        eprintln!("rRead: {:#}", e.into());
+        eprintln!("Rime: {:#}", e.into());
         Self(StatusCode::INTERNAL_SERVER_ERROR, "internal error")
     }
 }
@@ -311,12 +311,25 @@ async fn save_mark(
 
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
-    let token = env::var("RREAD_TOKEN").context("set RREAD_TOKEN to a private random secret")?;
+    let token = env::var("RIME_TOKEN")
+        .or_else(|_| env::var("RREAD_TOKEN"))
+        .context("set RIME_TOKEN to a private random secret")?;
     ensure!(
         token.len() >= 32 && token.bytes().all(|x| x.is_ascii_graphic()),
-        "RREAD_TOKEN must have at least 32 printable non-space ASCII characters"
+        "RIME_TOKEN must have at least 32 printable non-space ASCII characters"
     );
-    let dir = PathBuf::from(env::var_os("RREAD_DATA").unwrap_or_else(|| "rread-data".into()));
+    let dir = env::var_os("RIME_DATA")
+        .or_else(|| env::var_os("RREAD_DATA"))
+        .map(PathBuf::from)
+        .unwrap_or_else(|| {
+            let old = PathBuf::from("rread-data");
+            let current = PathBuf::from("rime-data");
+            if old.is_dir() && !current.exists() {
+                old
+            } else {
+                current
+            }
+        });
     std::fs::create_dir_all(&dir)?;
     let pool = PgPoolOptions::new()
         .max_connections(8)
@@ -372,10 +385,12 @@ async fn main() -> anyhow::Result<()> {
         .route("/health", get(|| async { "ok" }))
         .with_state(s);
     let listener = tokio::net::TcpListener::bind(
-        env::var("RREAD_BIND").unwrap_or_else(|_| "127.0.0.1:8686".into()),
+        env::var("RIME_BIND")
+            .or_else(|_| env::var("RREAD_BIND"))
+            .unwrap_or_else(|_| "127.0.0.1:8686".into()),
     )
     .await?;
-    println!("rRead listening on {}", listener.local_addr()?);
+    println!("Rime listening on {}", listener.local_addr()?);
     axum::serve(listener, router).await?;
     Ok(())
 }

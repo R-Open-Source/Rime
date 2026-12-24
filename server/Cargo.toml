@@ -1,9 +1,10 @@
 [package]
-name = "rread-server"
+name = "rime-server"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
 authors.workspace = true
+repository.workspace = true
 
 [dependencies]
 anyhow.workspace = true
@@ -11,7 +12,7 @@ serde.workspace = true
 serde_json.workspace = true
 sha2.workspace = true
 uuid.workspace = true
-rread-protocol.workspace = true
+rime-protocol.workspace = true
 axum = "0.8"
 tokio = { version = "1", features = ["full"] }
 subtle = "2"

@@ -5,15 +5,15 @@
 安装稳定版 Rust、C/C++ 编译工具链及对应平台的原生依赖。Windows 使用 MSVC 工具链，Linux 的系统依赖和 X11 无头启动测试见[桌面验证任务](../.github/workflows/desktop.yml)。从仓库根目录执行
 
 ~~~sh
-cargo build --locked --release -p rread
+cargo build --locked --release -p rime
 ~~~
 
-macOS 可以改用 `./scripts/macos.sh`，它会生成临时签名的应用。Linux 和 Windows 可执行文件分别为 `target/release/rread` 和 `target/release/rread.exe`。命令行可接受多个文件路径，也可以直接在应用中导入。
+macOS 可以改用 `./scripts/macos.sh`，它会生成临时签名的应用。Linux 和 Windows 可执行文件分别为 `target/release/rime` 和 `target/release/rime.exe`。命令行可接受多个文件路径，也可以直接在应用中导入。
 
 在支持 GPUI 离屏渲染的 Mac 上，下面的命令会使用临时样书库生成空书架、书架、阅读页和滚动过程的预览，同时检查「⋯」菜单、右键、中文输入、重命名、撤销、恢复、分栏渐变、鼠标滚轮、触控板、独立目录、跨章往返及书签续读。不会连接个人同步服务。测试依赖通过可选特性引入，常规构建不需要它们。
 
 ~~~sh
-cargo run --locked -p rread --features visual-tests -- --check-appearance target/previews
+cargo run --locked -p rime --features visual-tests -- --check-appearance target/previews
 ~~~
 
 ## Android 与 PICO Space Pro
@@ -22,7 +22,7 @@ cargo run --locked -p rread --features visual-tests -- --check-appearance target
 
 在 macOS 或 Linux 安装 JDK 17、Android SDK 35、Build Tools 35 和 NDK 29.0.14206865，设置 `ANDROID_HOME`。其他 NDK 路径可设 `ANDROID_NDK_HOME`。当前生成 arm64-v8a 设备包。
 
-如 Android Studio 与 Gradle 需要不同的 Java 版本，指定 `RREAD_GRADLE_JAVA_HOME` 即可只修改本项目的构建进程。在 macOS 上，默认 Java 版本不匹配时，脚本也会自动查找 Homebrew 的 OpenJDK 17。
+如 Android Studio 与 Gradle 需要不同的 Java 版本，指定 `RIME_GRADLE_JAVA_HOME` 即可只修改本项目的构建进程。在 macOS 上，默认 Java 版本不匹配时，脚本也会自动查找 Homebrew 的 OpenJDK 17。
 
 ~~~sh
 rustup target add aarch64-linux-android
@@ -55,10 +55,10 @@ pico-cli emulator list
 ~~~sh
 rustup target add aarch64-apple-ios-sim aarch64-apple-ios
 ./scripts/ios.sh
-open apps/ios/rRead.xcodeproj
+open apps/ios/Rime.xcodeproj
 ~~~
 
-选择 `rRead` scheme 和模拟器即可运行。真机运行时在 Xcode 中选择自己的开发团队并使用可用的 Bundle ID。无签名构建与界面回归可参考 [iOS 验证任务](../.github/workflows/ios.yml)。修改 Rust 移动接口后重新执行相应的构建脚本。自动生成的 Swift、Kotlin、头文件和本地库均在 `apps/generated` 下。
+选择 `Rime` scheme 和模拟器即可运行。真机运行时在 Xcode 中选择自己的开发团队并使用可用的 Bundle ID。无签名构建与界面回归可参考 [iOS 验证任务](../.github/workflows/ios.yml)。修改 Rust 移动接口后重新执行相应的构建脚本。自动生成的 Swift、Kotlin、头文件和本地库均在 `apps/generated` 下。
 
 ## 连接同一书库
 

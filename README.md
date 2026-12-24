@@ -1,8 +1,10 @@
-# rRead
+# Rime
+
+原 rRead 已更名为 Rime。升级时保留原应用标识和已有书库。桌面端和同步服务仍识别原有的 `RREAD_HOME`、`RREAD_DATA`、`RREAD_BIND` 及 `RREAD_TOKEN`。桌面端使用环境变量同步时，请使用同一前缀的一对地址和令牌。
 
 把本地小说或漫画导入书架，在自己的服务器上同步整本书、书名、阅读位置、书签和删除状态。已经下载的书可以离线阅读。换了屏幕或字号，小说按正文位置续读，漫画按原件页序续读。
 
-![rRead 桌面书架，左侧为资料库与最近阅读，主区显示《末班渡船》续读点和三份测试文稿](docs/previews/shelf.png)
+![Rime 桌面书架，左侧为资料库与最近阅读，主区显示《末班渡船》续读点和三份测试文稿](docs/previews/shelf.png)
 
 [夜间阅读预览](docs/previews/contents-dark.png) · [客户端构建](docs/clients.md) · [自托管同步](#自托管同步) · [App Store 准备](docs/app-store.md) · [客户端更新](docs/updates.md) · [开发计划](ROADMAP.md)
 
@@ -24,7 +26,7 @@
 使用当前稳定版 Rust 和系统原生构建工具。在仓库根目录运行
 
 ~~~sh
-cargo run --locked -p rread
+cargo run --locked -p rime
 ~~~
 
 应用不提供图书或书源。可以直接拖入 TXT、可重排 EPUB、CBZ 或图片 ZIP。支持多文件导入，文件内容相同会去重。原件复制进本地数据目录，导入不会改写源文件。
@@ -47,7 +49,7 @@ cargo run --locked -p rread
 
 桌面小说支持跨章滚动，指针在目录上时可单独滚动目录。包含书名页和书内目录的常见 EPUB 会把这些页面归到「卷首」。新书首次打开从正文开始，已读图书和书签保留原始位置。漫画整页模式可用滚轮翻页，适宽时先滚动当前页。
 
-在 macOS 上执行 <code>./scripts/macos.sh</code> 生成本机架构的 <code>target/release/rRead.app</code>。这是本地临时签名的开发构建，未经过 Apple 公证。自定义独立书库可设置 <code>RREAD_HOME</code>。
+在 macOS 上执行 <code>./scripts/macos.sh</code> 生成本机架构的 <code>target/release/Rime.app</code>。这是本地临时签名的开发构建，未经过 Apple 公证。自定义独立书库可设置 <code>RIME_HOME</code>。
 
 ## 管理书架
 
@@ -71,6 +73,8 @@ docker compose up -d --build --wait
 curl --fail http://127.0.0.1:8686/health
 ~~~
 
+从旧部署升级时，继续使用原有的 `.env`、Compose 项目名和数据卷。默认项目名仍为 `rread`。原先自定义过项目名的部署需要继续用 `-p` 指定该名称。
+
 初始化只执行一次。服务端的 <code>.env</code> 包含数据库密码和令牌。将 <code>sync.json</code> 通过私密渠道传给自己的客户端，在书架选择连接并确认目标地址。程序会把本机书架中的**全部在架原件**发给对应服务。首次上传前已经移入「最近删除」的本地书会留在本机。重启服务时复用原有文件，日常更新可重复执行第二条命令。
 
 默认只在宿主机回环地址暴露 API，PostgreSQL 没有对外映射端口。多设备使用时，请为服务配置 HTTPS 反向代理。请求体限制应允许至少 1 MiB 的二进制分块。数据库和原件分别保存在 <code>database</code> 与 <code>originals</code> 两个卷中，迁移、备份和恢复时需要一起保留。
@@ -81,14 +85,14 @@ curl --fail http://127.0.0.1:8686/health
 
 ~~~sh
 export DATABASE_URL='postgresql://localhost/rread'
-export RREAD_DATA="$HOME/rread-data"
-export RREAD_TOKEN="$(openssl rand -hex 32)"
-cargo run --locked -p rread-server
+export RIME_DATA="$HOME/rime-data"
+export RIME_TOKEN="$(openssl rand -hex 32)"
+cargo run --locked -p rime-server
 ~~~
 
 请保管本次生成的令牌，后续重启复用它。默认只监听 <code>127.0.0.1:8686</code>。跨机器连接需要在服务前配置 HTTPS。不要将数据库或明文 API 直接暴露到公网。
 
-连接文件格式如下。配置仅在本次运行期间有效。桌面端也可以用 <code>RREAD_SERVER</code> 和 <code>RREAD_TOKEN</code> 环境变量启动，启动时将直接连接该库。
+连接文件格式如下。配置仅在本次运行期间有效。桌面端也可以用 <code>RIME_SERVER</code> 和 <code>RIME_TOKEN</code> 环境变量启动，启动时将直接连接该库。
 
 ~~~json
 {

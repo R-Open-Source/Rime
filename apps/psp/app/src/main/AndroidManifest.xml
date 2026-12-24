@@ -7,7 +7,7 @@
         android:icon="@drawable/landmark"
         android:label="@string/app_name"
         android:supportsRtl="true"
-        android:theme="@style/Theme.rReadTheme">
+        android:theme="@style/Theme.RimeTheme">
         <activity android:name=".platform.LaunchActivity" android:exported="true">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
