@@ -109,6 +109,12 @@ cargo run --locked -p rime-server
 
 EPUB 支持基本 XHTML 正文阅读和书内顺序，暂未实现完整 CSS、固定版式、DRM 与插图排版。漫画先支持 JPEG、PNG、WebP 单页阅读。服务端当前面向个人使用，不含多账号管理、在线书源或端到端加密。书签的移除也会同步，且不进入「最近删除」。请单独备份原件及数据库。
 
+## 预发布包
+
+在 [Releases](https://github.com/R-Open-Source/Rime/releases) 选择标有 Pre-release 的版本。桌面阅读器用 `Rime-` 开头，同步服务端用 `rime-server-` 开头。请按系统和处理器架构下载，并用同一版本的 `SHA256SUMS` 校验。
+
+维护者可手动运行[桌面与服务端打包任务](.github/workflows/preview.yml)。它使用锁定的依赖构建各平台的 ZIP，只生成待检查的文件。发布前核对目标提交、签名类型和校验值，在 GitHub 上单独确认发布。预发布版不会写入正式更新源。
+
 ## 测试与许可证
 
 ~~~sh
