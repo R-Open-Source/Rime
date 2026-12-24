@@ -17,7 +17,13 @@ jobs:
           test "$(stat -c '%a' .env)" = 600
           test "$(stat -c '%a' sync.json)" = 600
           if python3 scripts/init-sync.py; then exit 1; fi
-          docker compose config -q
+          # Exercise new and existing installations without logging the rendered credentials.
+          docker compose config --format json | jq -e --slurpfile client sync.json \
+            '.services.reader.environment.RIME_TOKEN == $client[0].token'
+          RIME_TOKEN= RREAD_TOKEN=legacy-test docker compose config --format json | jq -e \
+            '.services.reader.environment.RIME_TOKEN == "legacy-test"'
+          RIME_TOKEN=current-test RREAD_TOKEN=legacy-test docker compose config --format json | jq -e \
+            '.services.reader.environment.RIME_TOKEN == "current-test"'
           docker compose up --build --wait
       - name: Transfer a novel and a comic between isolated clients
         run: |

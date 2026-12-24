@@ -25,7 +25,9 @@ services:
         condition: service_healthy
     environment:
       DATABASE_URL: postgresql://rread:${POSTGRES_PASSWORD:?Missing PostgreSQL password}@database:5432/rread
-      RIME_TOKEN: ${RIME_TOKEN:-${RREAD_TOKEN:?Missing Rime token}}
+      # Compose expands nested required values even when the new token is set.
+      # The server rejects missing or short tokens before opening a listener.
+      RIME_TOKEN: ${RIME_TOKEN:-${RREAD_TOKEN:-}}
     ports:
       - "127.0.0.1:8686:8686"
     volumes:
