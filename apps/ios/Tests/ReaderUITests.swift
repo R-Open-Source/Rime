@@ -7,10 +7,19 @@ final class ReaderUITests: XCTestCase {
         let app = XCUIApplication()
         addTeardownBlock { [weak self] in
             guard (self?.testRun?.failureCount ?? 0) > 0, app.state == .runningForeground else { return }
-            // Only Rime controls in this fixture app. Avoid keyboard and system UI dumps.
-            let controls = app.descendants(matching: .any).allElementsBoundByIndex
-                .filter { !$0.identifier.isEmpty || $0.elementType == .button || $0.elementType == .menuItem }
-            print("Rime controls:", controls.prefix(35).map { "\($0.identifier) [\($0.label.prefix(40))]" })
+            // Inspect a single immutable snapshot. Fetching a live element at
+            // each index can time out again while a menu or alert disappears.
+            guard let root = try? app.snapshot() else { return }
+            var pending = [root]
+            var controls: [String] = []
+            while controls.count < 35, let node = pending.popLast() {
+                if node.elementType == .keyboard { continue }
+                if node.elementType == .button || node.elementType == .menuItem {
+                    controls.append("\(node.identifier) [\(node.label.prefix(40))]")
+                }
+                pending.append(contentsOf: node.children.reversed())
+            }
+            print("Rime controls", controls)
         }
         app.launchArguments = ["-AppleLanguages", "(zh-Hans)", "-AppleLocale", "zh_CN"]
         app.launch()
@@ -59,7 +68,11 @@ final class ReaderUITests: XCTestCase {
         XCTAssertTrue(renamed.waitForExistence(timeout: 8))
         control("resume-more", in: app).tap()
         control("delete-book", label: "删除", in: app).tap()
-        control("移至最近删除", in: app).tap()
+        // The confirmation is a button on both devices. Avoid scanning
+        // every descendant of the shelf while the alert is transitioning.
+        let confirm = app.buttons.matching(NSPredicate(format: "label == %@", "移至最近删除")).firstMatch
+        XCTAssertTrue(confirm.waitForExistence(timeout: 20))
+        confirm.tap()
         XCTAssertTrue(app.buttons["undo-trash"].waitForExistence(timeout: 8))
         let trash = app.buttons["filter-trash"]
         XCTAssertTrue(trash.waitForExistence(timeout: 8))
