@@ -30,6 +30,19 @@ def package(name, files):
     print(dest)
 
 
+def check_windows_app(exe):
+    # The desktop binary uses the GUI subsystem. The self-hosted server
+    # deliberately retains its console for foreground operation and logging.
+    with exe.open("rb") as f:
+        header = f.read(64)
+        if len(header) != 64 or header[:2] != b"MZ":
+            raise ValueError("Not a Windows executable")
+        f.seek(int.from_bytes(header[60:64], "little"))
+        pe = f.read(94)
+        if len(pe) != 94 or pe[:6] != b"PE\x00\x00\x64\x86" or pe[92:94] != b"\x02\x00":
+            raise ValueError("Expected a Windows x64 GUI reader")
+
+
 def main():
     system = {"darwin": "macos", "linux": "linux", "win32": "windows"}[sys.platform]
     machine = platform.machine().lower()
@@ -47,6 +60,8 @@ def main():
             raise ValueError("Unexpected files in the preview application")
     else:
         reader = [(BUILD / ("rime" + ext), "rime" + ext)]
+    if system == "windows":
+        check_windows_app(BUILD / "rime.exe")
     if system == "linux":
         icons = ROOT / "apps" / "desktop" / "icons"
         reader.extend([

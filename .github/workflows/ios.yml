@@ -1,11 +1,18 @@
 name: iOS verification
-on: workflow_dispatch
+on:
+  workflow_dispatch:
+    inputs:
+      apple_runner:
+        description: Apple Silicon runner image
+        type: choice
+        options: [macos-26, macos-15]
+        default: macos-26
 permissions:
   contents: read
 
 jobs:
   ios:
-    runs-on: macos-15
+    runs-on: ${{ inputs.apple_runner || 'macos-26' }}
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4

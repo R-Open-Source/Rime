@@ -5,7 +5,7 @@
 ## 从主分支发布
 
 1. 更新 Cargo 工作区版本和锁文件，核对各端的版本号与构建号。更新内容可写入 `docs/releases/vX.Y.Z-preview.N.md`，工作流会自动附上下载表。
-2. 推送主分支。在 Actions 选择 **Build & publish Preview**，从主分支运行并填写预览序号 `number`，从 1 开始。默认勾选 `publish`，发布后标为 Pre-release，`make_latest` 固定为 `false`。仅验证构建时取消勾选，文件保留三天。
+2. 推送主分支。在 Actions 选择 **Build & publish Preview**，从主分支运行并填写预览序号 `number`，从 1 开始。默认勾选 `publish`，发布后标为 Pre-release，`make_latest` 固定为 `false`。仅验证构建时取消勾选，文件保留三天。Apple 芯片任务默认使用 `macos-26`，手动运行时可通过 `apple_runner` 选择 `macos-15`。
 3. 也可以推送指向该提交的 `vX.Y.Z-preview.N` 标签触发同一流程。只选一种触发方式。流水线会拒绝错误版本号、正式版标签和覆盖已公开版本。
 
 ## 同时提供移动端安装包

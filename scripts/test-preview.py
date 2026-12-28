@@ -33,6 +33,13 @@ class PreviewTests(unittest.TestCase):
             build.mkdir()
             for item in ["rime", "rime-server", "rime.exe", "rime-server.exe"]:
                 (build / item).write_bytes(b"fixture")
+            # Minimal DOS and PE headers for the window subsystem check.
+            pe = bytearray(64 + 94)
+            pe[:2] = b"MZ"
+            pe[60] = 64
+            pe[64:70] = b"PE\x00\x00\x64\x86"
+            pe[-2] = 3
+            (build / "rime.exe").write_bytes(pe)
             bundle = build / "Rime.app" / "Contents"
             for name in ["MacOS/Rime", "Resources/Rime.icns", "_CodeSignature/CodeResources"]:
                 item = bundle / name
@@ -41,6 +48,10 @@ class PreviewTests(unittest.TestCase):
             (bundle / "Info.plist").write_bytes(plistlib.dumps({"CFBundleShortVersionString": preview["VERSION"]}))
             with patch.dict(os.environ, CARGO_TARGET_DIR=temp):
                 writer = runpy.run_path(str(Path(__file__).with_name("package-preview.py")))
+                with self.assertRaisesRegex(ValueError, "GUI reader"):
+                    writer["check_windows_app"](build / "rime.exe")
+                pe[-2] = 2
+                (build / "rime.exe").write_bytes(pe)
                 for os_name, machine in [("darwin", "arm64"), ("darwin", "x86_64"),
                                          ("linux", "aarch64"), ("linux", "x86_64"), ("win32", "AMD64")]:
                     with patch("sys.platform", os_name), patch("platform.machine", return_value=machine):
