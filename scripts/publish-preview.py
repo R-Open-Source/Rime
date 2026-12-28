@@ -183,11 +183,15 @@ def publish(directory):
             and current["target_commitish"] == sha and uploaded.keys() == hashes.keys(),
             "Draft changed or incomplete, leaving it unpublished")
     verify(uploaded)
+    # Drafts can revert to an untagged placeholder if tag_name is omitted.
     published = api(f"{path}/{rid}", "PATCH", {
+        "tag_name": tag, "target_commitish": sha,
         "name": title, "body": release_notes(repo, tag, bool(mobile)),
         "draft": False, "prerelease": True, "make_latest": "false",
     })
-    require(published["prerelease"] and not published["draft"], "Unexpected publication state")
+    require(published["prerelease"] and not published["draft"] and published["tag_name"] == tag,
+            "Unexpected publication state")
+    require(api(f"repos/{repo}/commits/{tag}")["sha"] == sha, "Published tag does not match build")
     print(published["html_url"])
 
 

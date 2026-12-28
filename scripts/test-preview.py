@@ -67,6 +67,44 @@ class PreviewTests(unittest.TestCase):
             with self.assertRaises(SystemExit):
                 preview["validate_archives"](output)
 
+    def test_publication_preserves_preview_tag_and_commit(self):
+        code = preview["publish"].__globals__
+        draft = {"tag_name": TAG, "target_commitish": "abc", "prerelease": True,
+                 "draft": True, "assets": [], "id": 42}
+
+        def api(path, method="GET", data=None):
+            if method == "PATCH":
+                self.assertEqual(path, "repos/test/rime/releases/42")
+                self.assertEqual(data["tag_name"], TAG)
+                self.assertEqual(data["target_commitish"], "abc")
+                self.assertFalse(data["draft"])
+                self.assertTrue(data["prerelease"])
+                self.assertEqual(data["make_latest"], "false")
+                return dict(data, html_url="https://example.invalid/release")
+            if "matching-refs" in path:
+                return []
+            if "/commits/" in path:
+                return {"sha": "abc"}
+            if path.endswith("/42"):
+                return draft
+            return [draft]
+
+        def upload(command, **kwargs):
+            file = Path(command[command.index("--input") + 1])
+            draft["assets"].append({"name": file.name, "size": file.stat().st_size,
+                                     "state": "uploaded", "digest": "sha256:" + preview["checksum"](file)})
+
+        with tempfile.TemporaryDirectory() as tmp, \
+             patch.dict(os.environ, GITHUB_REPOSITORY="test/rime", GITHUB_SHA="abc",
+                        REQUIRE_MOBILE="false", PREVIEW_TAG=TAG, GITHUB_REF_TYPE="branch"), \
+             patch("subprocess.check_output", return_value="abc\n"), \
+             patch("subprocess.run", side_effect=upload), \
+             patch.dict(code, validate_archives=lambda p: None, api=api):
+            for name in preview["ARCHIVES"]:
+                (Path(tmp) / name).write_bytes(b"fixture")
+            preview["publish"](Path(tmp))
+            self.assertEqual(len(draft["assets"]), 11)
+
     def test_dont_publish_over_an_existing_release_or_incomplete_mobile_pair(self):
         globals_ = preview["publish"].__globals__
         metadata = {"tag_name": TAG, "target_commitish": "abc", "prerelease": True, "id": 3,
