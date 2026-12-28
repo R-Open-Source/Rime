@@ -1,10 +1,14 @@
 use super::*;
 use icons::glyph;
+mod editor;
 mod icons;
 mod manage_book;
+mod pages;
+mod panels;
 mod reading;
 mod shelf;
 
+pub(super) const FOOTER_HEIGHT: f32 = 66.;
 const SIDE: f32 = 214.;
 const MAC: f32 = if cfg!(target_os = "macos") { 88. } else { 0. };
 #[derive(Copy, Clone)]
@@ -88,12 +92,41 @@ fn label(t: impl Into<SharedString>, sz: f32, c: u32) -> Div {
 fn title(t: impl Into<SharedString>, sz: f32, c: u32) -> Div {
     label(t, sz, c).font_weight(FontWeight::SEMIBOLD)
 }
-fn gap() -> Div {
-    div()
-        .flex_1()
-        .h_full()
-        .window_control_area(WindowControlArea::Drag)
+// Place this behind the title and padding. Controls above it occlude the
+// drag region, so editing search text and pressing buttons stay local.
+fn drag_region() -> Div {
+    let region = div()
+        .absolute()
+        .top_0()
+        .left_0()
+        .right_0()
+        .occlude()
+        .window_control_area(WindowControlArea::Drag);
+
+    // Windows takes over via the native caption hit test. macOS and Linux
+    // need the move request while the original button press is current.
+    #[cfg(any(target_os = "macos", target_os = "linux"))]
+    let region = region.on_mouse_down(MouseButton::Left, |event, window, cx| {
+        cx.stop_propagation();
+        if window.is_fullscreen() || cx.is_test() {
+            return;
+        }
+        if event.click_count == 2 {
+            #[cfg(target_os = "macos")]
+            window.titlebar_double_click();
+            #[cfg(target_os = "linux")]
+            window.zoom_window();
+        } else {
+            window.start_window_move();
+        }
+    });
+    region
 }
+
+fn titlebar() -> Div {
+    row().relative().child(drag_region().bottom_0())
+}
+
 fn afford(id: impl Into<ElementId>, a: Action, cx: &mut Context<Reader>) -> Stateful<Div> {
     row()
         .id(id)
@@ -108,6 +141,7 @@ fn tool(
     cx: &mut Context<Reader>,
 ) -> Stateful<Div> {
     afford(key, action, cx)
+        .occlude()
         .flex_none()
         .size(px(32.))
         .rounded(px(8.))
@@ -126,6 +160,7 @@ fn btn(
 ) -> Stateful<Div> {
     let fg = if filled { p.window } else { p.ink };
     afford(text, act, cx)
+        .occlude()
         .flex_none()
         .px(px(13.))
         .h(px(34.))
@@ -159,6 +194,10 @@ impl Render for Reader {
             let _ = w.drop_image(image);
         }
         let p = if self.appearance.night { NIGHT } else { DAY };
+        if self.reading.is_none() {
+            self.set_immersive(false, w);
+        }
+        self.advance_motion(w, cx);
         self.prepare_flow(w, cx);
         let content = if let Some(r) = self.reading.as_ref() {
             self.reader_ui(r, p, cx)
@@ -176,6 +215,7 @@ impl Render for Reader {
         } else {
             self.notice.clone()
         };
+        let show_status = !self.immersive && !status.is_empty() && self.popup.is_none();
         div()
             .id("reader")
             .track_focus(&self.focus)
@@ -187,7 +227,7 @@ impl Render for Reader {
                 d.font_family(".SystemUIFont")
             })
             .on_drop(cx.listener(|s, paths: &ExternalPaths, _, cx| {
-                if s.popup.is_none() {
+                if s.popup.is_none() && !s.editing_note() {
                     s.library(paths.paths().to_vec(), cx)
                 }
             }))
@@ -196,6 +236,58 @@ impl Render for Reader {
                 let cmd = event.keystroke.modifiers.platform || event.keystroke.modifiers.control;
                 if cmd && key == "q" {
                     cx.quit();
+                    return;
+                }
+                if s.tools.scrub.is_some() {
+                    if key == "escape" {
+                        s.tools.scrub = None;
+                        cx.notify();
+                    }
+                    cx.stop_propagation();
+                    return;
+                }
+                if s.tools.overlay.is_some() {
+                    if s.editing_note() && s.tools.draft.composing() {
+                        return;
+                    }
+                    if key == "escape" {
+                        s.perform(Action::Tool(Tool::Close), w, cx);
+                    } else if s.editing_note() {
+                        if key == "enter" && cmd {
+                            s.perform(Action::Tool(Tool::SaveNote), w, cx);
+                        } else if !s.tools.draft.key(event, w, &s.focus, cx) {
+                            return;
+                        }
+                    }
+                    cx.stop_propagation();
+                    return;
+                }
+                if s.editing_query() && !(cmd && key == "f") {
+                    if s.tools.query.composing() {
+                        return;
+                    }
+                    if key == "escape" {
+                        s.perform(Action::Tool(Tool::ClosePanel), w, cx);
+                    } else if key == "enter" {
+                        if !s.tools.hits.is_empty() {
+                            let n = s.tools.hits.len();
+                            let next = if event.keystroke.modifiers.shift {
+                                s.tools.current.map_or(n - 1, |i| (i + n - 1) % n)
+                            } else {
+                                s.tools.current.map_or(0, |i| (i + 1) % n)
+                            };
+                            s.perform(Action::Tool(Tool::Hit(next)), w, cx);
+                        }
+                    } else {
+                        let old = s.tools.query.value.clone();
+                        if !s.tools.query.key(event, w, &s.focus, cx) {
+                            return;
+                        }
+                        if s.tools.query.value != old {
+                            s.find_in_book(cx);
+                        }
+                    }
+                    cx.stop_propagation();
                     return;
                 }
                 if s.popup.is_some() {
@@ -235,16 +327,40 @@ impl Render for Reader {
                 }
                 let rtl = s.appearance.rtl && s.reading.as_ref().is_some_and(|r| r.book.comic());
                 let action = match key {
+                    "f" if cmd && s.flow.is_some() => Action::Tool(Tool::Tab(Pane::Find)),
                     "f" if cmd && s.reading.is_none() => Action::Search,
+                    "g" if cmd && !s.tools.hits.is_empty() => {
+                        let n = s.tools.hits.len();
+                        Action::Tool(Tool::Hit(if event.keystroke.modifiers.shift {
+                            s.tools.current.map_or(n - 1, |i| (i + n - 1) % n)
+                        } else {
+                            s.tools.current.map_or(0, |i| (i + 1) % n)
+                        }))
+                    }
+                    "escape" if s.compact_nav => Action::Sidebar,
                     "o" if cmd => Action::Pick,
+                    "c" if cmd && s.flow.is_some() => Action::CopyText,
+                    "a" if cmd && s.flow.is_some() => Action::SelectChapter,
+                    "tab" if s.reading.is_some() && !cmd && !event.is_held => Action::FocusMode,
+                    "escape" if s.flow.as_ref().is_some_and(|f| f.copy_menu.is_some()) => {
+                        Action::DismissCopyMenu
+                    }
+                    "escape" if s.immersive => Action::FocusMode,
+                    "escape" if s.flow.as_ref().is_some_and(|f| f.selected().is_some()) => {
+                        Action::ClearSelection
+                    }
                     "escape" if !s.notice.is_empty() => Action::Dismiss,
-                    "escape" if s.panel => Action::Panel,
+                    "escape" if s.panel => Action::Tool(Tool::ClosePanel),
                     "escape" if s.reading.is_none() => Action::Clear,
                     "escape" => Action::Home,
                     "left" if rtl => Action::Next,
                     "right" if rtl => Action::Prev,
-                    "up" if s.flow.is_some() => Action::Line(-1),
-                    "down" if s.flow.is_some() => Action::Line(1),
+                    "up" if s.flow.is_some() && s.appearance.turn == Turn::Scroll => {
+                        Action::Line(-1)
+                    }
+                    "down" if s.flow.is_some() && s.appearance.turn == Turn::Scroll => {
+                        Action::Line(1)
+                    }
                     "up" if s.reading.is_some() => Action::Prev,
                     "down" if s.reading.is_some() => Action::Next,
                     "left" | "pageup" => Action::Prev,
@@ -255,9 +371,15 @@ impl Render for Reader {
                     _ => return,
                 };
                 s.perform(action, w, cx);
+                cx.stop_propagation();
             }))
+            .when(self.reading.is_some(), |d| {
+                d.on_mouse_move(cx.listener(Self::reader_move))
+                    .on_mouse_up(MouseButton::Left, cx.listener(Self::reader_up))
+                    .on_mouse_up_out(MouseButton::Left, cx.listener(Self::reader_up))
+            })
             .child(content)
-            .when(!status.is_empty() && self.popup.is_none(), |root| {
+            .when(show_status, |root| {
                 root.child(
                     row()
                         .absolute()
@@ -300,6 +422,13 @@ impl Render for Reader {
                                 ),
                         ),
                 )
+            })
+            .when_some(
+                self.flow.as_ref().and_then(|flow| flow.copy_menu),
+                |d, at| d.child(self.text_menu(at, p, cx)),
+            )
+            .when_some(self.tools.overlay.as_ref(), |d, layer| {
+                d.child(self.reader_overlay(layer, p, cx))
             })
             .when_some(self.popup.as_ref(), |d, popup| {
                 d.child(self.book_popup(popup, p, w, cx))

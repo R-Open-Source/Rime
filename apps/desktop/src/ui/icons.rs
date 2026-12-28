@@ -34,10 +34,26 @@ pub(super) fn glyph(key: &str, sz: f32, color: u32) -> Svg {
         "down" => "M5 9l7 7 7-7",
         "back" => "M4 12h16M4 12l7-7M4 12l7 7",
         "sort" => "M3 5h11M3 11h8M3 17h5M17 6v14l-3-3M17 20l3-3",
-        "clock" => "M3 12a9 9 0 1 1 18 0 9 9 0 1 1-18 0ZM12 7v5l3 2",
+        "focus" => {
+            "M9 4H5a1 1 0 0 0-1 1v4M15 4h4a1 1 0 0 1 1 1v4M20 15v4a1 1 0 0 1-1 1h-4M9 20H5a1 1 0 0 1-1-1v-4"
+        }
         "lines" => "M9 5h12M9 12h12M9 19h12M4 4v16M2 6l2-2 2 2M2 18l2 2 2-2",
         "expand" => "M3 9V4h5M16 4h5v5M21 15v5h-5M8 20H3v-5M4 5l5 5M20 19l-5-5",
         "swap" => "M3 8h18l-4-4M21 16H3l4 4",
+        "contents" => "M9 5h12M9 12h12M9 19h12M3 5h1M3 12h1M3 19h1",
+        "prev-chapter" => "M5 5v14M19 5l-8 7 8 7",
+        "next-chapter" => "M19 5v14M5 5l8 7-8 7",
+        "underline" => "M6 4v7a6 6 0 0 0 12 0V4M4 21h16",
+        "lookup" => "M17 10a7 7 0 1 1-14 0 7 7 0 1 1 14 0ZM15.5 15.5 21 21M7 8h6M7 12h4",
+        "translate" => {
+            "M3 5h12M9 3v2M12 5a15 15 0 0 1-9 12M5 8c1 3 4 6 7 7M13 21l4-11 4 11M14.5 17h5"
+        }
+        "note" => {
+            "M15 4H5a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-5M10 10l8-8 4 4-8 8-5 1Z"
+        }
+        "share" => "M12 3v12M7 8l5-5 5 5M5 11H3v9h18v-9h-2",
+        "minus" => "M5 12h14",
+        "up" => "m6 15 6-6 6 6",
         "check" => "M4 12l5 5L20 6",
         _ => unreachable!("missing glyph: {key}"),
     };

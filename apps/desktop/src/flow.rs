@@ -3,6 +3,9 @@
 use super::*;
 use std::rc::Rc;
 
+mod selection;
+pub(crate) use selection::Selection;
+
 const MIN_NEIGHBORS: u32 = 4;
 const MAX_NEIGHBORS: u32 = 192;
 const SIDE_BYTES: usize = 12 * 1024;
@@ -55,6 +58,27 @@ impl Source {
         })
     }
 
+    pub fn offset_at(&self, fraction: f32) -> u32 {
+        use unicode_segmentation::UnicodeSegmentation;
+        let text = &self.parts[(self.center - self.parts[0].0) as usize].1;
+        let desired = (fraction * text.encode_utf16().count() as f32) as u32;
+        let mut offset = 0;
+        for cluster in text.trim_end().graphemes(true) {
+            let len = cluster.encode_utf16().count() as u32;
+            if offset + len > desired {
+                return offset;
+            }
+            offset += len;
+        }
+        // A seek to 100% must still show the final character.
+        offset.saturating_sub(
+            text.trim_end()
+                .graphemes(true)
+                .next_back()
+                .map_or(0, |c| c.encode_utf16().count() as u32),
+        )
+    }
+
     pub fn fraction(&self, at: Location) -> f32 {
         let units = self.parts[(at.part - self.parts[0].0) as usize]
             .1
@@ -75,10 +99,20 @@ pub(super) struct Line {
     pub at: Location,
     pub text: SharedString,
     pub heading: bool,
+    pub indent: Pixels,
     fraction: f32,
 }
 
+impl Line {
+    pub fn font_size(&self, size: i32) -> Pixels {
+        px(size as f32 + if self.heading { 5. } else { 0. })
+    }
+}
+
 pub(super) struct Flow {
+    selection: Option<selection::Selection>,
+    drag: Option<selection::Drag>,
+    pub copy_menu: Option<Point<Pixels>>,
     source: Source,
     pub rows: Rc<Vec<Line>>,
     pub handle: UniformListScrollHandle,
@@ -86,6 +120,8 @@ pub(super) struct Flow {
     pub font: Font,
     pub width: Pixels,
     size: i32,
+    style: (Face, bool, bool),
+    pub outgoing: Option<(Rc<Vec<Line>>, Pixels)>,
     y: Pixels,
     tail_anchor: usize,
     height_hint: Pixels,
@@ -97,12 +133,17 @@ impl Flow {
     pub fn new(source: Source) -> Self {
         Self {
             source,
+            selection: None,
+            drag: None,
+            copy_menu: None,
             rows: Rc::new(Vec::new()),
             handle: UniformListScrollHandle::new(),
             line_height: px(0.),
             font: font(".SystemUIFont"),
             width: px(0.),
             size: 0,
+            style: (Face::Serif, false, false),
+            outgoing: None,
             y: px(0.),
             tail_anchor: 0,
             height_hint: px(0.),
@@ -111,7 +152,7 @@ impl Flow {
         }
     }
 
-    fn scroll(&self) -> ScrollHandle {
+    pub(crate) fn scroll(&self) -> ScrollHandle {
         self.handle.0.borrow().base_handle.clone()
     }
 
@@ -147,34 +188,64 @@ impl Flow {
             let (first, label) = &reading.toc.items[index];
             let units = body.encode_utf16().count().max(1) as f32;
             let mut offset = 0u32;
-            let mut push = |offset: u32, value: &str, heading: bool| {
+            let mut push = |offset: u32, indent: Pixels, value: &str, heading: bool| {
                 rows.push(Line {
                     at: Location {
                         part: *part,
                         offset,
                     },
+                    indent,
                     text: value.into(),
                     heading,
                     fraction: (*part as f32 + offset as f32 / units) / self.source.total as f32,
                 });
             };
             if i > 0 && first == part {
-                push(0, "", false);
+                push(0, px(0.), "", false);
             }
             for chunk in body.split_inclusive('\n') {
                 let line = chunk.trim_end_matches(['\n', '\r']);
                 let heading = offset == 0 && first == part && line.trim() == label;
+                if offset > 0 && self.style.2 && !line.is_empty() {
+                    push(offset, px(0.), "", false);
+                }
+                let indent = if self.style.1 && !heading && !line.starts_with(char::is_whitespace) {
+                    px(font_size as f32 * 2.).min(width * 0.36)
+                } else {
+                    px(0.)
+                };
                 let wrapper = if heading { &mut titles } else { &mut plain };
-                let fragments = [LineFragment::text(line)];
-                let breaks =
-                    wrapper.wrap_line(&fragments, width - px(4.), IndentAdjustment::NoIndent);
-                let mut from = 0;
+                let first_break = if indent > px(0.) {
+                    wrapper
+                        .wrap_line(
+                            &[LineFragment::text(line)],
+                            width - indent - px(4.),
+                            IndentAdjustment::NoIndent,
+                        )
+                        .next()
+                        .map(|b| b.ix)
+                        .unwrap_or(line.len())
+                } else {
+                    0
+                };
                 let mut start = offset;
-                for to in breaks.map(|b| b.ix).chain(std::iter::once(line.len())) {
-                    let value = &line[from..to];
-                    push(start, value, heading);
+                if first_break > 0 {
+                    let value = &line[..first_break];
+                    push(start, indent, value, heading);
                     start += value.encode_utf16().count() as u32;
-                    from = to;
+                }
+                if first_break < line.len() || line.is_empty() {
+                    let rest = &line[first_break..];
+                    let fragments = [LineFragment::text(rest)];
+                    let breaks =
+                        wrapper.wrap_line(&fragments, width - px(4.), IndentAdjustment::NoIndent);
+                    let mut from = 0;
+                    for to in breaks.map(|b| b.ix).chain(std::iter::once(rest.len())) {
+                        let value = &rest[from..to];
+                        push(start, px(0.), value, heading);
+                        start += value.encode_utf16().count() as u32;
+                        from = to;
+                    }
                 }
                 offset += chunk.encode_utf16().count() as u32;
             }
@@ -211,6 +282,7 @@ impl Flow {
             return false;
         }
         self.y = y;
+        self.copy_menu = None;
         let ix = ((y / self.line_height).floor() as usize).min(self.rows.len() - 1);
         let row = &self.rows[ix];
         let end = self.rows.last().unwrap().at.part + 1 == self.source.total
@@ -236,56 +308,80 @@ impl Flow {
         true
     }
 
-    pub fn row_count(&self) -> usize {
-        let height = self.scroll().bounds().size.height;
-        let viewport = if height > px(0.) {
-            height
-        } else {
-            self.height_hint
-        };
-        let visible = (viewport / self.line_height).ceil() as usize;
-        self.rows.len().max(self.tail_anchor + visible)
+    // At rest the bottom edge falls between lines. Wheel gestures still
+    // move by individual pixels, and page navigation advances whole lines.
+    pub fn bottom_gap(&self) -> Pixels {
+        px(f32::from(self.height_hint) % f32::from(self.line_height))
     }
 
-    pub fn can_move(&self, forward: bool) -> bool {
-        let handle = self.scroll();
-        if forward {
-            self.source.parts.last().unwrap().0 + 1 < self.source.total
-                || self.y < handle.max_offset().y
-                || handle.bounds().size.height <= px(0.)
-        } else {
-            self.source.parts[0].0 > 0 || self.y > px(0.)
-        }
+    pub fn row_count(&self) -> usize {
+        let visible = (self.height_hint / self.line_height).floor() as usize;
+        self.rows.len().max(self.tail_anchor + visible)
     }
 }
 
 impl Reader {
     pub(super) fn move_text(&mut self, amount: i32, page: bool, cx: &mut Context<Self>) {
-        let Some(flow) = &self.flow else { return };
+        let Some(flow) = &mut self.flow else { return };
         let handle = flow.scroll();
         let step = if page {
-            (handle.bounds().size.height - flow.line_height).max(flow.line_height)
+            let overlap = if self.appearance.turn == Turn::Scroll {
+                flow.line_height
+            } else {
+                px(0.)
+            };
+            (handle.bounds().size.height - overlap).max(flow.line_height)
         } else {
             flow.line_height
         };
         let y = (handle.offset().y - step * amount as f32).clamp(-handle.max_offset().y, px(0.));
+        if self.appearance.turn != Turn::Scroll
+            && y != handle.offset().y
+            && !cx.is_test()
+            && !cx.reduce_motion()
+        {
+            flow.outgoing = Some((flow.rows.clone(), handle.offset().y));
+            self.motion.flip(amount.signum());
+        }
         handle.set_offset(point(px(0.), y));
         cx.notify();
     }
 
     pub(super) fn prepare_flow(&mut self, w: &Window, cx: &mut Context<Self>) {
+        let panel = self.panel_visible();
+        let available = self.available_width();
         let (Some(flow), Some(r)) = (&mut self.flow, &mut self.reading) else {
             return;
         };
         let old_part = r.page.position.part;
         let changed = flow.observe(r);
         let changed_part = r.page.position.part != old_part;
-        flow.height_hint = (w.viewport_size().height - px(132.)).max(px(1.));
+        if self.motion.shift == 0. {
+            flow.outgoing = None;
+        }
+        // Hidden controls leave 24 px on either side. Shown controls leave
+        // a 60 px titlebar and 16 px of space above the first line.
+        let chrome = 48. + (60. + 16. + ui::FOOTER_HEIGHT - 48.) * self.motion.bars();
+        let viewport = (w.viewport_size().height - px(chrome)).max(px(1.));
+        if flow.height_hint != viewport
+            && !flow.rows.is_empty()
+            && flow.source.parts.last().unwrap().0 + 1 == flow.source.total
+        {
+            // Gaining vertical space at the end must not pull the anchor backward.
+            flow.tail_anchor = flow
+                .tail_anchor
+                .max((flow.y / flow.line_height).ceil() as usize);
+        }
+        flow.height_hint = viewport;
         let anchor = r.page.position;
         let font_size = self.appearance.font;
         let height = px((font_size as f32 * self.appearance.spacing).round());
-        let width = (w.viewport_size().width - px(if self.panel { 324. } else { 84. }))
-            .clamp(px(160.), px(762.));
+        let width = px((available - 2. * self.appearance.margin_for(available)).max(120.));
+        let style = (
+            self.appearance.face,
+            self.appearance.indent,
+            self.appearance.paragraph_gap,
+        );
         let replace = flow.replace.take();
         let updated = replace.is_some();
         if let Some(next) = replace
@@ -293,12 +389,14 @@ impl Reader {
         {
             flow.source = next;
         }
-        if updated || flow.width != width || flow.size != font_size || flow.line_height != height {
-            flow.font = if cfg!(target_os = "macos") {
-                font("Songti SC")
-            } else {
-                w.text_style().font()
-            };
+        if updated
+            || flow.width != width
+            || flow.size != font_size
+            || flow.line_height != height
+            || flow.style != style
+        {
+            flow.font = font(self.appearance.font_family());
+            flow.style = style;
             flow.rewrap(r, width, font_size, height, cx);
         }
         if !flow.loading && self.notice.is_empty() && flow.source.needs_more(anchor.part) {
@@ -328,7 +426,7 @@ impl Reader {
             .detach();
         }
         if changed {
-            if self.panel
+            if panel
                 && changed_part
                 && let Some(reader) = self.reading.as_ref()
             {

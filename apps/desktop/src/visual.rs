@@ -1,5 +1,6 @@
 //! Offscreen regression test using GPUI's native test renderer and an isolated sample library.
 use super::*;
+mod reading;
 use image::RgbaImage;
 
 const FIXTURES: [(&str, &str); 3] = [
@@ -37,6 +38,51 @@ fn check_gradient(image: &RgbaImage, edge: u32) -> Result<()> {
         ensure!(
             delta(pixel(edge - 1, y), pixel(edge + 1, y)) <= 2,
             "visible seam at y={y}"
+        );
+    }
+    Ok(())
+}
+
+// The headless window has no OS move loop. Verify which real mouse
+// presses the drag surface consumes and which it leaves to controls.
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+fn check_drag_regions(
+    cx: &mut HeadlessAppContext,
+    window: WindowHandle<Reader>,
+    probes: &[(f32, f32, bool)],
+) -> Result<()> {
+    for &(x, y, drag) in probes {
+        let consumed = cx.update_window(window.into(), |_, w, cx| {
+            let position = point(px(x), px(y));
+            w.simulate_mouse_move(position, cx);
+            let press = w.dispatch_event(
+                MouseDownEvent {
+                    position,
+                    button: MouseButton::Left,
+                    click_count: 1,
+                    ..Default::default()
+                }
+                .to_platform_input(),
+                cx,
+            );
+            // Release outside the tested control so the probe doesn't click it.
+            let outside = point(px(1.), px(450.));
+            w.simulate_mouse_move(outside, cx);
+            w.dispatch_event(
+                MouseUpEvent {
+                    position: outside,
+                    button: MouseButton::Left,
+                    click_count: 1,
+                    ..Default::default()
+                }
+                .to_platform_input(),
+                cx,
+            );
+            !press.propagate
+        })?;
+        ensure!(
+            consumed == drag,
+            "Unexpected window drag hit at ({x}, {y}), expected {drag}"
         );
     }
     Ok(())
@@ -119,10 +165,28 @@ pub(super) fn run(dest: Option<PathBuf>) -> Result<()> {
         }
         check_gradient(&image, edge)?;
         println!("{name}: {}x{} gradient OK", image.width(), image.height());
+        #[cfg(any(target_os = "macos", target_os = "linux"))]
+        if name == "shelf" {
+            check_drag_regions(
+                &mut cx,
+                window,
+                &[
+                    (115., 28., true),
+                    (185., 28., false), // sidebar and toggle
+                    (275., 32., true),
+                    (485., 32., true), // title and free space
+                    (865., 32., false),
+                    (1013., 32., false), // search and import
+                    (860., 7., true),    // space above search
+                ],
+            )?;
+        }
         if name == "shelf-dark" {
             check_book_controls(&mut cx, window, &db, &id, dest.as_deref())?;
         }
     }
+    reading::check(&mut cx, tmp.path(), dest.as_deref())?;
+    reading::narrow(&mut cx, tmp.path(), dest.as_deref())?;
     check_scrolling(&mut cx, window, &mut db, tmp.path(), dest.as_deref())
 }
 
@@ -190,6 +254,41 @@ fn check_scrolling(
         paint(cx)
     };
     command(cx, Action::Open(book.id.clone()))?;
+    let initial = position(cx)?;
+    for (mode, delta) in [
+        (
+            Turn::Horizontal,
+            ScrollDelta::Pixels(point(px(-65.), px(1.))),
+        ),
+        (Turn::Vertical, ScrollDelta::Lines(point(0., -1.))),
+    ] {
+        command(cx, Action::Tool(Tool::Page(mode)))?;
+        scroll(cx, 600., delta)?;
+        let next = position(cx)?;
+        ensure!(next != initial, "{mode:?} paging did not turn");
+        window.read_with(cx, |s, _| {
+            let f = s.flow.as_ref().unwrap();
+            let h = f.scroll();
+            assert_eq!(
+                -h.offset().y,
+                h.bounds().size.height,
+                "page step differs from visible lines"
+            );
+            assert_eq!(
+                f32::from(h.bounds().size.height) % f32::from(f.line_height),
+                0.
+            );
+        })?;
+        scroll(cx, 600., delta)?;
+        ensure!(position(cx)? == next, "inertia double-turned {mode:?}");
+        command(cx, Action::Prev)?;
+        ensure!(
+            position(cx)? == initial,
+            "{mode:?} reverse did not restore position"
+        );
+    }
+    command(cx, Action::Tool(Tool::Page(Turn::Scroll)))?;
+    println!("Horizontal, vertical, reverse page turns and wheel inertia OK");
     command(cx, Action::Panel)?;
     let start = position(cx)?;
     let count = window.read_with(cx, |r, _| {
@@ -260,6 +359,16 @@ fn check_scrolling(
     ensure!(
         last.part >= start.part + 6,
         "Could not cross the initial prefetch boundary"
+    );
+    command(cx, Action::FocusMode)?;
+    ensure!(
+        position(cx)? == last,
+        "Entering focus changed a scrolled anchor"
+    );
+    command(cx, Action::FocusMode)?;
+    ensure!(
+        position(cx)? == last,
+        "Leaving focus changed a scrolled anchor"
     );
     command(cx, Action::Mark)?;
     ensure!(
@@ -355,10 +464,48 @@ fn check_scrolling(
     archive.finish()?;
     let comic = db.import(&comic_path)?;
     command(cx, Action::Open(comic.id))?;
+    let toggle_comic = |cx: &mut HeadlessAppContext, hidden| -> Result<()> {
+        cx.update_window(window.into(), |_, w, cx| {
+            let position = point(px(580.), px(340.));
+            w.simulate_mouse_move(position, cx);
+            w.dispatch_event(
+                MouseDownEvent {
+                    position,
+                    button: MouseButton::Left,
+                    click_count: 1,
+                    ..Default::default()
+                }
+                .to_platform_input(),
+                cx,
+            );
+            w.dispatch_event(
+                MouseUpEvent {
+                    position,
+                    button: MouseButton::Left,
+                    click_count: 1,
+                    ..Default::default()
+                }
+                .to_platform_input(),
+                cx,
+            );
+        })?;
+        paint(cx)?;
+        ensure!(
+            window.read_with(cx, |r, _| r.immersive)? == hidden,
+            "Comic controls did not toggle"
+        );
+        Ok(())
+    };
+    toggle_comic(cx, true)?;
     scroll(cx, 620., ScrollDelta::Lines(point(0., -1.)))?;
+    ensure!(
+        window.read_with(cx, |r, _| r.immersive)?,
+        "Turning a page restored the controls"
+    );
+    toggle_comic(cx, false)?;
     ensure!(position(cx)?.part == 1, "Comic wheel did not turn a page");
     command(cx, Action::Prev)?;
-    command(cx, Action::Fit)?;
+    command(cx, Action::Tool(Tool::ComicFit(true)))?;
     window.update(cx, |s, _, _| {
         s.last_wheel_turn = None;
     })?;
@@ -474,7 +621,7 @@ fn check_book_controls(
     let name = "《末班渡船》校订本 · 第一卷";
     let original = db.book(id)?;
     cx.update_window(window.into(), |_, w, cx| {
-        w.simulate_mouse_move(point(px(292.), px(384.)), cx);
+        w.simulate_mouse_move(point(px(292.), px(169.)), cx);
     })?;
     paint(cx)?;
     key(cx, "f2")?;
@@ -496,7 +643,7 @@ fn check_book_controls(
         "Cancelled edit was saved"
     );
     cx.update_window(window.into(), |_, w, cx| {
-        w.simulate_mouse_move(point(px(317.), px(396.)), cx);
+        w.simulate_mouse_move(point(px(317.), px(181.)), cx);
     })?;
     paint(cx)?;
     ensure!(
@@ -510,10 +657,10 @@ fn check_book_controls(
     );
     key(cx, "escape")?;
     ensure!(!db.book(id)?.trashed, "Cancelled shortcut removed a book");
-    click(cx, 367., 589., MouseButton::Left)?;
+    click(cx, 367., 374., MouseButton::Left)?;
     capture(cx, "actions")?;
     ensure!(panel(cx)? == "menu", "More button routed to {}", panel(cx)?);
-    click(cx, 422., 486., MouseButton::Left)?;
+    click(cx, 422., 459., MouseButton::Left)?;
     capture(cx, "title-edit")?;
     ensure!(panel(cx)? == "rename", "Menu item routed to {}", panel(cx)?);
     window.update(cx, |s, w, cx| {
@@ -524,7 +671,7 @@ fn check_book_controls(
     capture(cx, "name")?;
     key(cx, "enter")?;
     ensure!(db.book(id)?.title == name, "Enter did not save the title");
-    click(cx, 296., 389., MouseButton::Right)?;
+    click(cx, 296., 174., MouseButton::Right)?;
     ensure!(panel(cx)? == "menu", "Right click missed the menu");
     key(cx, "f2")?;
     ensure!(panel(cx)? == "rename", "F2 missed the rename input");
@@ -534,8 +681,8 @@ fn check_book_controls(
         panel(cx)? == "shelf" && db.book(id)?.title == name,
         "Escape should cancel"
     );
-    click(cx, 1021., 103., MouseButton::Left)?;
-    ensure!(panel(cx)? == "menu", "Feature action missed the menu");
+    click(cx, 367., 374., MouseButton::Left)?;
+    ensure!(panel(cx)? == "menu", "Cover menu did not reopen");
     key(cx, "delete")?;
     capture(cx, "delete")?;
     ensure!(
@@ -555,7 +702,7 @@ fn check_book_controls(
     capture(cx, "removed")?;
     click(cx, 578., 718., MouseButton::Left)?;
     ensure!(!db.book(id)?.trashed, "Undo did not restore the book");
-    click(cx, 307., 392., MouseButton::Right)?;
+    click(cx, 307., 177., MouseButton::Right)?;
     key(cx, "delete")?;
     click(cx, 675., 446., MouseButton::Left)?;
     ensure!(
@@ -570,9 +717,9 @@ fn check_book_controls(
     );
     click(cx, 1008., 198., MouseButton::Left)?;
     ensure!(!db.book(id)?.trashed, "Restore button missed");
-    click(cx, 1029., 305., MouseButton::Left)?;
+    click(cx, 1029., 90., MouseButton::Left)?;
     capture(cx, "list")?;
-    click(cx, 1029., 382., MouseButton::Left)?;
+    click(cx, 1029., 167., MouseButton::Left)?;
     ensure!(panel(cx)? == "menu", "List action missed the menu");
     key(cx, "enter")?;
     capture(cx, "rename-list")?;

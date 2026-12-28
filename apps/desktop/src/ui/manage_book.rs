@@ -42,7 +42,6 @@ impl Reader {
         &self,
         b: &Book,
         tag: impl Into<ElementId>,
-        on_picture: bool,
         p: Palette,
         cx: &mut Context<Self>,
     ) -> Stateful<Div> {
@@ -50,34 +49,19 @@ impl Reader {
         let open = self.popup.as_ref().is_some_and(|m| m.book.id == id);
         row()
             .id(tag)
-            .size(px(if on_picture { 31. } else { 27. }))
+            .size(px(27.))
             .justify_center()
             .flex_none()
             .cursor_pointer()
             .rounded(px(8.))
-            .when(on_picture, |s| {
-                s.bg(rgba(0x07152570)).hover(|d| d.bg(rgba(0x071525bd)))
-            })
-            .when(!on_picture, |s| {
-                s.when(open, |d| d.bg(rgb(p.active)))
-                    .hover(move |d| d.bg(rgb(p.hover)))
-            })
+            .when(open, |d| d.bg(rgb(p.active)))
+            .hover(move |d| d.bg(rgb(p.hover)))
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .on_click(cx.listener(move |s, e: &ClickEvent, w, cx| {
                 cx.stop_propagation();
                 s.show_menu(&id, e.position(), w, cx);
             }))
-            .child(glyph(
-                "more",
-                18.,
-                if on_picture {
-                    0xffffff
-                } else if open {
-                    p.accent
-                } else {
-                    p.muted
-                },
-            ))
+            .child(glyph("more", 18., if open { p.accent } else { p.muted }))
     }
 
     /// Clip to the field and follow the caret, including while composing Chinese.
@@ -336,35 +320,39 @@ impl Reader {
             return backdrop.child(card);
         }
         let rename = matches!(popup.panel, Panel::Rename);
-        let mut card = shell.w(px(456.)).p(px(24.)).gap(px(16.)).child(
-            row().gap(px(15.)).child(self.cover(book, 40.)).child(
-                col()
-                    .min_w_0()
-                    .flex_1()
-                    .gap(px(4.))
-                    .child(title(
-                        if rename {
-                            "修改书名"
-                        } else {
-                            "移至最近删除？"
-                        },
-                        19.,
-                        p.ink,
-                    ))
-                    .child(
-                        label(
+        let mut card = shell
+            .w((w.viewport_size().width - px(24.)).min(px(456.)))
+            .p(px(if self.compact() { 14. } else { 24. }))
+            .gap(px(if self.compact() { 11. } else { 16. }))
+            .child(
+                row().gap(px(15.)).child(self.cover(book, 40.)).child(
+                    col()
+                        .min_w_0()
+                        .flex_1()
+                        .gap(px(4.))
+                        .child(title(
                             if rename {
-                                "书名会随书库同步，原文件名不变".into()
+                                "修改书名"
                             } else {
-                                book.title.clone()
+                                "移至最近删除？"
                             },
-                            13.,
-                            p.muted,
-                        )
-                        .truncate(),
-                    ),
-            ),
-        );
+                            19.,
+                            p.ink,
+                        ))
+                        .child(
+                            label(
+                                if rename {
+                                    "书名会随书库同步，原文件名不变".into()
+                                } else {
+                                    book.title.clone()
+                                },
+                                13.,
+                                p.muted,
+                            )
+                            .truncate(),
+                        ),
+                ),
+            );
         if rename {
             let short = suggestion(&book.title);
             let valid = self.rename_valid();

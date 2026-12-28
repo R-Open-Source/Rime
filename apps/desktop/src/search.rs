@@ -1,4 +1,4 @@
-//! A single-line editor shared by shelf search and rename. GPUI exposes
+//! Shared text editing for search, rename and multiline annotations. GPUI exposes
 //! UTF-16 to input methods, while shaping and selections use byte offsets.
 use super::*;
 use std::{cell::RefCell, ops::Range, rc::Rc};
@@ -19,9 +19,12 @@ pub(super) struct Search {
     pub composition: Option<Range<usize>>,
     pub geometry: Rc<RefCell<Option<LineGeometry>>>,
     pub dragging: bool,
+    pub multiline: bool,
+    pub lines: Rc<RefCell<Vec<(usize, LineGeometry)>>>,
+    pub offset: Rc<std::cell::Cell<usize>>,
 }
 
-fn byte(text: &str, units: usize) -> usize {
+pub(super) fn byte(text: &str, units: usize) -> usize {
     let mut i = 0;
     for (pos, c) in text.char_indices() {
         i += c.len_utf16();
@@ -81,7 +84,10 @@ impl Search {
         // state and IME preedit. Do not split a Unicode scalar when pasting.
         let available = 4096usize.saturating_sub(self.value.len() - span.len());
         let mut insert = String::new();
-        for c in text.chars().filter(|c| !c.is_control()) {
+        for c in text
+            .chars()
+            .filter(|c| !c.is_control() || (self.multiline && *c == '\n'))
+        {
             if insert.len() + c.len_utf8() > available {
                 break;
             }
@@ -128,6 +134,26 @@ impl Search {
             self.anchor = self.cursor;
         }
     }
+    fn note_index(&self, p: Point<Pixels>) -> usize {
+        let lines = self.lines.borrow();
+        let Some((start, g)) = lines
+            .iter()
+            .find(|(_, g)| g.bounds.bottom() > p.y)
+            .or_else(|| lines.last())
+        else {
+            return 0;
+        };
+        let i = start + g.line.closest_index_for_x(p.x - g.origin.x);
+        self.value.floor_char_boundary(i.min(self.value.len()))
+    }
+
+    pub fn note_select(&mut self, p: Point<Pixels>, extend: bool) {
+        self.cursor = self.note_index(p);
+        if !extend {
+            self.anchor = self.cursor;
+        }
+    }
+
     pub fn select_all(&mut self) {
         self.anchor = 0;
         self.cursor = self.value.len();
@@ -147,6 +173,25 @@ impl Search {
         let cmd = modifiers.platform || modifiers.control;
         let sel = self.selection();
         match key {
+            "enter" if self.multiline => self.edit(None, "\n", false, None),
+            "up" | "down" if self.multiline => {
+                let new_point = self
+                    .lines
+                    .borrow()
+                    .iter()
+                    .rev()
+                    .find(|(i, _)| *i <= self.cursor)
+                    .map(|(i, g)| {
+                        point(
+                            g.origin.x + g.line.x_for_index(self.cursor - i),
+                            g.bounds.center().y
+                                + g.bounds.size.height * if key == "up" { -1. } else { 1. },
+                        )
+                    });
+                if let Some(p) = new_point {
+                    self.note_select(p, modifiers.shift);
+                }
+            }
             "a" if cmd => self.select_all(),
             "v" if cmd => {
                 if let Some(s) = cx.read_from_clipboard().and_then(|i| i.text()) {
@@ -196,14 +241,22 @@ impl Search {
 
 impl Reader {
     fn field(&self) -> &Search {
-        if self.renaming() {
+        if self.editing_note() {
+            &self.tools.draft
+        } else if self.editing_query() {
+            &self.tools.query
+        } else if self.renaming() {
             &self.name
         } else {
             &self.search
         }
     }
     pub(super) fn field_mut(&mut self) -> &mut Search {
-        if self.renaming() {
+        if self.editing_note() {
+            &mut self.tools.draft
+        } else if self.editing_query() {
+            &mut self.tools.query
+        } else if self.renaming() {
             &mut self.name
         } else {
             &mut self.search
@@ -222,7 +275,9 @@ impl Reader {
             return;
         }
         self.field_mut().edit(range, text, marked, selection);
-        if !self.renaming() {
+        if self.editing_query() && !marked {
+            self.find_in_book(cx);
+        } else if self.reading.is_none() && !self.renaming() {
             self.shelf_page = 0;
         }
         window.notify_text_input_changed(&self.focus);
@@ -263,6 +318,9 @@ impl EntityInputHandler for Reader {
     }
     fn unmark_text(&mut self, _: &mut Window, cx: &mut Context<Self>) {
         self.field_mut().composition = None;
+        if self.editing_query() {
+            self.find_in_book(cx);
+        }
         cx.notify();
     }
     fn replace_text_in_range(
@@ -292,6 +350,16 @@ impl EntityInputHandler for Reader {
         _: &mut Context<Self>,
     ) -> Option<Bounds<Pixels>> {
         let field = self.field();
+        if field.multiline {
+            let bytes = field.bytes(range);
+            let lines = field.lines.borrow();
+            let (start, g) = lines.iter().rev().find(|(i, _)| *i <= bytes.start)?;
+            let x = g.origin.x + g.line.x_for_index(bytes.start - start);
+            return Some(Bounds::new(
+                point(x, g.bounds.top()),
+                size(px(1.), g.bounds.size.height),
+            ));
+        }
         let geometry = field.geometry.borrow();
         let Some(g) = geometry.as_ref() else {
             return Some(bounds);
@@ -312,7 +380,12 @@ impl EntityInputHandler for Reader {
         _: &mut Window,
         _: &mut Context<Self>,
     ) -> Option<usize> {
-        Some(self.field().units(self.field().at(p.x)))
+        let f = self.field();
+        Some(f.units(if f.multiline {
+            f.note_index(p)
+        } else {
+            f.at(p.x)
+        }))
     }
 }
 

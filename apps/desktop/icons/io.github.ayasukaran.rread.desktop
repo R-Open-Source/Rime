@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=Rime
+GenericName=Book and comic reader
+GenericName[zh_CN]=小说与漫画阅读器
+Exec=rime %F
+Icon=io.github.ayasukaran.rread
+StartupWMClass=io.github.ayasukaran.rread
+Terminal=false
+Categories=Office;Viewer;

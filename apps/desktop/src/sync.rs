@@ -181,6 +181,9 @@ impl Reader {
                             s.books = books;
                         }
                         s.sync.status = match report {
+                            Some(r) if r.annotations_pending => {
+                                "待同步 · 批注已保存在本机，请升级同步服务".into()
+                            }
                             Some(r) if r.shelf_conflicts > 0 => {
                                 s.notice = "其他设备已修改这本书，已保留服务器上的较新版本".into();
                                 s.undo = None;

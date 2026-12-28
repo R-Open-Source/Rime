@@ -149,8 +149,9 @@ impl Reader {
             .w(px(SIDE))
             .relative()
             .child(side_surface(p, p.window))
+            .child(drag_region().h(px(56.)))
             .px(px(13.))
-            .child(row().h(px(56.)).flex_none().child(gap()).child(tool(
+            .child(row().h(px(56.)).flex_none().justify_end().child(tool(
                 "panel",
                 Action::Sidebar,
                 false,
@@ -190,7 +191,7 @@ impl Reader {
             .filter(|b| !b.trashed && (b.dirty || b.revision > 0))
             .take(3)
             .collect();
-        if !recent.is_empty() {
+        if !recent.is_empty() && self.viewport.height >= px(470.) {
             let mut history = div()
                 .id("history")
                 .flex_1()
@@ -278,18 +279,20 @@ fn in_group(filter: u8, b: &Book) -> bool {
 impl Reader {
     fn toolbar(&self, width: f32, p: Palette, cx: &mut Context<Self>) -> Div {
         let group = ["全部书籍", "小说", "漫画", "有书签", "最近删除"][self.filter as usize];
-        let mut bar = row()
+        let mut bar = titlebar()
             .w_full()
             .h(px(64.))
             .flex_none()
             .px(px(30.))
             .gap(px(9.));
-        if !self.appearance.sidebar {
+        let narrow = width < 500. || (self.compact() && width < 560.);
+        if !self.appearance.sidebar || self.compact() {
             bar = bar
                 .pl(px(MAC + 14.))
                 .child(tool("panel", Action::Sidebar, false, p, cx));
         }
         let mut search = afford("find", Action::Search, cx)
+            .occlude()
             .gap(px(6.))
             .bg(rgb(p.field))
             .w(px(if width > 790. { 200. } else { 142. }))
@@ -335,7 +338,26 @@ impl Reader {
                     .child(glyph("close", 13., p.muted)),
             );
         }
-        bar = bar.child(title(group, 20., p.ink).flex_none()).child(gap());
+        if narrow {
+            bar = bar.pr(px(12.)).pl(px(MAC + 5.)).gap(px(4.));
+            if self.search.editing || !hint {
+                return bar.child(search.flex_1().min_w_0()).child(tool(
+                    "close",
+                    Action::Clear,
+                    false,
+                    p,
+                    cx,
+                ));
+            }
+            return bar
+                .child(title(group, 17., p.ink).min_w_0().truncate().ml_1())
+                .child(div().flex_1())
+                .child(tool("search", Action::Search, false, p, cx))
+                .child(tool("add", Action::Pick, true, p, cx));
+        }
+        bar = bar
+            .child(title(group, 20., p.ink).flex_none())
+            .child(div().flex_1());
         if !self.appearance.sidebar && width > 810. {
             bar = bar.child(theme(self.appearance.night, p, cx)).child(tool(
                 "sync",
@@ -355,7 +377,8 @@ impl Reader {
             .child(btn("导入", "add", Action::Pick, true, p, cx))
     }
     fn empty_shelf(&self, width: f32, p: Palette, cx: &mut Context<Self>) -> Div {
-        let size = (width / 5.1).clamp(90., 148.);
+        let tiny = width < 480. || self.viewport.height < px(480.);
+        let size = (width / 5.1).clamp(60., if tiny { 82. } else { 148. });
         let mut books = row().justify_center().gap(px(18.)).mb(px(28.));
         for i in [1, 0, 2] {
             let w = if i == 0 { size } else { size * 0.82 };
@@ -365,10 +388,25 @@ impl Reader {
             .size_full()
             .items_center()
             .justify_center()
-            .pb_10()
+            .when(!tiny, |d| d.pb_10())
             .child(books)
-            .child(title("把想读的书带进来", 26., p.ink))
-            .child(label("拖入 TXT、EPUB、CBZ 或图片 ZIP，开始离线阅读", 14., p.muted).mt_2())
+            .child(title(
+                "把想读的书带进来",
+                if tiny { 20. } else { 26. },
+                p.ink,
+            ))
+            .child(
+                label(
+                    if tiny {
+                        "拖入 TXT、EPUB、CBZ 或图片 ZIP"
+                    } else {
+                        "拖入 TXT、EPUB、CBZ 或图片 ZIP，开始离线阅读"
+                    },
+                    if tiny { 12. } else { 14. },
+                    p.muted,
+                )
+                .mt_2(),
+            )
             .child(
                 row()
                     .mt_6()
@@ -380,142 +418,6 @@ impl Reader {
                         btn("同步书库", "sync", Action::Sync, false, p, cx)
                     }),
             )
-    }
-    fn feature(&self, b: &Book, width: f32, p: Palette, cx: &mut Context<Self>) -> Stateful<Div> {
-        let active = b.revision > 0 || b.dirty;
-        let number = art_number(b);
-        let background = [0x0c2b45, 0x752819, 0x123b37][number];
-        let cover = art::stock(number);
-        let wide = width > 630.;
-        let mut stage = self
-            .book_target(afford("continue", Action::Open(b.id.clone()), cx), b, cx)
-            .relative()
-            .h(px(192.))
-            .w_full()
-            .flex_none()
-            .rounded(px(17.))
-            .overflow_hidden()
-            .bg(rgb(background));
-        let art_width = (width * 0.64).clamp(270., 655.);
-        let shift = if number == 0 { 0.63 } else { 0.68 };
-        stage = stage
-            .child(
-                div()
-                    .absolute()
-                    .top(px(96. - art_width * 1.48 * shift))
-                    .right_0()
-                    .w(px(art_width))
-                    .h(px(art_width * 1.48))
-                    .child(img(cover).size_full().object_fit(ObjectFit::Cover)),
-            )
-            .child(div().absolute().inset_0().bg(linear_gradient(
-                90.,
-                linear_color_stop(rgba((background << 8) | 0xff), 0.40),
-                linear_color_stop(rgba(background << 8), 0.84),
-            )));
-        // The parent content mask is rectangular in GPUI. Cap the illustration
-        // at the same radius as its containing surface, without resizing the art.
-        for (i, path) in [
-            "M0 0H16A16 16 0 0 0 0 16Z",
-            "M16 0V16A16 16 0 0 0 0 0Z",
-            "M0 16V0A16 16 0 0 0 16 16Z",
-            "M16 16H0A16 16 0 0 0 16 0Z",
-        ]
-        .iter()
-        .enumerate()
-        {
-            stage=stage.child(svg().data(format!(r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" width="16" height="16"><path d="{path}"/></svg>"#).as_bytes())
-                .absolute().size(px(16.)).text_color(rgb(p.window))
-                .when(i<2,|s|s.top_0()).when(i>=2,|s|s.bottom_0())
-                .when(i%2==0,|s|s.left_0()).when(i%2==1,|s|s.right_0()));
-        }
-        stage = stage.child(
-            self.more(b, "feature-actions", true, p, cx)
-                .absolute()
-                .top(px(14.))
-                .right(px(14.)),
-        );
-        let title_width = (width * 0.53).clamp(160., 480.);
-        let text = if b.conflict.is_some() {
-            "选择进度"
-        } else if active {
-            "继续阅读"
-        } else {
-            "打开书籍"
-        };
-        stage.child(
-            col()
-                .relative()
-                .px(px(if wide { 28. } else { 20. }))
-                .justify_center()
-                .h_full()
-                .w(px(title_width))
-                .child(
-                    row()
-                        .gap(px(7.))
-                        .child(glyph(if active { "clock" } else { "book" }, 15., 0xe1e8f2))
-                        .child(title(
-                            if active {
-                                "上次阅读"
-                            } else {
-                                "最近添加"
-                            },
-                            12.,
-                            0xe1e8f2,
-                        )),
-                )
-                .child(
-                    title(b.title.clone(), if wide { 29. } else { 23. }, 0xffffff)
-                        .mt(px(6.))
-                        .truncate(),
-                )
-                .child(
-                    label(
-                        if active {
-                            reading_pos(b)
-                        } else {
-                            format!(
-                                "{}    {} {}",
-                                b.format.to_uppercase(),
-                                b.parts,
-                                if b.comic() { "页" } else { "节" }
-                            )
-                        },
-                        13.,
-                        0xe1e8f2,
-                    )
-                    .truncate()
-                    .mt(px(2.)),
-                )
-                .child(
-                    row()
-                        .mt(px(19.))
-                        .gap_4()
-                        .child(
-                            row()
-                                .flex_none()
-                                .rounded(px(8.))
-                                .px(px(14.))
-                                .h(px(33.))
-                                .gap_2()
-                                .bg(rgb(0xfafbfd))
-                                .child(title(text, 13., background))
-                                .child(glyph("right", 14., background)),
-                        )
-                        .when(wide && active, |d| {
-                            d.child(
-                                div()
-                                    .w(px(85.))
-                                    .child(meter(progress(b), 0xffffff, 0x8c96a4)),
-                            )
-                            .child(label(
-                                format!("{:.0}%", 100. * progress(b)),
-                                12.,
-                                0xf7f9fe,
-                            ))
-                        }),
-                ),
-        )
     }
     fn tile(
         &self,
@@ -563,7 +465,7 @@ impl Reader {
                     s.child(glyph("marked", 13., p.accent))
                 })
                 .child(div().flex_1())
-                .child(self.more(b, ("tile-actions", index), false, p, cx)),
+                .child(self.more(b, ("tile-actions", index), p, cx)),
         )
     }
     fn list_item(
@@ -604,12 +506,16 @@ impl Reader {
         )
         .child(
             col()
-                .w(px(134.))
+                .w(px(if self.viewport.width < px(480.) {
+                    62.
+                } else {
+                    134.
+                }))
                 .gap_2()
                 .child(label(reading_pos(b), 12., p.muted).truncate())
                 .child(meter(progress(b), p.accent, p.rule)),
         )
-        .child(self.more(b, ("row-actions", index), false, p, cx))
+        .child(self.more(b, ("row-actions", index), p, cx))
     }
     fn trashed_item(&self, b: &Book, index: usize, p: Palette, cx: &mut Context<Self>) -> Div {
         let info = if b.cloud_only {
@@ -648,8 +554,11 @@ impl Reader {
             )
     }
     pub(super) fn shelf(&mut self, frame: f32, p: Palette, cx: &mut Context<Self>) -> Div {
-        let width = frame - if self.appearance.sidebar { SIDE } else { 0. };
-        let usable = width - 60.;
+        let side = self.motion.sidebar();
+        let compact = self.compact();
+        let width = frame - if compact { 0. } else { side * SIDE };
+        let padding = if width < 500. { 14. } else { 30. };
+        let usable = width - 2. * padding;
         let columns = ((usable + 26.) / 165.).floor().clamp(2., 9.) as usize;
         let q = self.search.value.trim().to_lowercase();
         let mut items = self
@@ -697,7 +606,7 @@ impl Reader {
                     .mb_2()
                     .child(
                         label(
-                            format!("将原书、书签和进度同步到 {}。改名、删除和恢复也会同步。本次连接仅在应用运行期间有效。", cfg.server),
+                            format!("将原书、书签、划线、批注和进度同步到 {}。改名、删除和恢复也会同步。本次连接仅在应用运行期间有效。", cfg.server),
                             13.,
                             p.ink,
                         )
@@ -714,23 +623,10 @@ impl Reader {
                 .id(("shelf", offset + self.filter as usize))
                 .flex_1()
                 .min_h_0()
-                .px(px(30.))
-                .pt(px(10.))
+                .px(px(padding))
+                .pt(px(if width < 500. { 0. } else { 10. }))
                 .pb(px(40.))
                 .overflow_y_scroll();
-            if q.is_empty()
-                && self.filter == 0
-                && offset == 0
-                && let Some(b) = self
-                    .books
-                    .iter()
-                    .find(|b| !b.trashed && (b.revision > 0 || b.dirty))
-                    .or_else(|| self.books.iter().find(|b| !b.trashed))
-            {
-                body = body
-                    .child(self.feature(b, usable, p, cx))
-                    .child(div().h(px(23.)));
-            }
             let mut modes = row().p(px(3.)).rounded(px(9.)).bg(rgb(p.field)).gap(px(2.));
             for (key, mode) in [("grid", false), ("list", true)] {
                 let active = mode == self.appearance.list;
@@ -759,11 +655,12 @@ impl Reader {
                 row()
                     .justify_between()
                     .mb(px(18.))
-                    .child(row().gap_2().child(title(heading, 18., p.ink)).child(label(
-                        format!("{total} 本"),
-                        13.,
-                        p.faint,
-                    )))
+                    .child(
+                        row()
+                            .gap_2()
+                            .when(width >= 420., |d| d.child(title(heading, 18., p.ink)))
+                            .child(label(format!("{total} 本"), 13., p.faint)),
+                    )
                     .when(self.filter != 4, |d| {
                         d.child(
                             row()
@@ -849,9 +746,50 @@ impl Reader {
             }
             main = main.child(body);
         }
-        row()
-            .size_full()
-            .when(self.appearance.sidebar, |d| d.child(self.nav(p, cx)))
-            .child(main)
+        let mut shelf = row().size_full().relative().overflow_hidden();
+        if !compact && side > 0. {
+            shelf = shelf.child(
+                row()
+                    .h_full()
+                    .w(px(SIDE * side))
+                    .flex_none()
+                    .justify_end()
+                    .overflow_hidden()
+                    .opacity(side)
+                    .child(self.nav(p, cx)),
+            );
+        }
+        shelf = shelf.child(main);
+        if compact && side > 0. {
+            shelf = shelf
+                .child(
+                    div()
+                        .absolute()
+                        .inset_0()
+                        .bg(rgba(0x070d1a52))
+                        .opacity(side)
+                        .occlude()
+                        .on_mouse_down(
+                            MouseButton::Left,
+                            cx.listener(|s, _, w, cx| {
+                                cx.stop_propagation();
+                                s.perform(Action::Sidebar, w, cx);
+                            }),
+                        ),
+                )
+                .child(
+                    div()
+                        .absolute()
+                        .left(px((side - 1.) * SIDE))
+                        .top_0()
+                        .bottom_0()
+                        .w(px(SIDE))
+                        .bg(rgb(p.window))
+                        .shadow_lg()
+                        .occlude()
+                        .child(self.nav(p, cx)),
+                );
+        }
+        shelf
     }
 }

@@ -1,11 +1,15 @@
 use anyhow::{Context as _, Result, ensure};
+use appearance::{Face, Turn};
 use gpui::{prelude::*, *};
 use gpui_platform::application;
-use rime_core::{Book, Bookmark, Layout, Library, Location, Page};
+use rime_core::{
+    Book, Bookmark, Layout, Library, Location, Page, Passage, SavedAnnotation, TextRange,
+};
 use std::{
     path::{Path, PathBuf},
     sync::Arc,
 };
+use tools::{Intent, Pane, Tool};
 
 mod appearance;
 mod art;
@@ -13,9 +17,12 @@ mod flow;
 #[cfg(target_os = "macos")]
 mod mac_menu;
 mod manage;
+mod motion;
+mod native;
 mod progress;
 mod search;
 mod sync;
+mod tools;
 mod ui;
 #[cfg(feature = "visual-tests")]
 mod visual;
@@ -24,6 +31,7 @@ struct Reading {
     book: Book,
     page: Page,
     marks: Vec<Bookmark>,
+    annotations: Arc<Vec<SavedAnnotation>>,
     toc: Arc<rime_core::Outline>,
     image: Option<Arc<RenderImage>>,
 }
@@ -38,6 +46,11 @@ enum Action {
     Jump(Location),
     Mark,
     Panel,
+    FocusMode,
+    CopyText,
+    ClearSelection,
+    DismissCopyMenu,
+    SelectChapter,
     Front,
     Line(i32),
     Night,
@@ -49,11 +62,9 @@ enum Action {
     Search,
     Clear,
     ShelfPage(usize),
-    Spacing,
+    Tool(Tool),
     Dismiss,
     Reverse,
-    Fit,
-    Flip,
     Sync,
     Disconnect,
     Accept,
@@ -68,6 +79,10 @@ struct Reader {
     hovered: Option<String>,
     art: art::Art,
     appearance: appearance::Appearance,
+    tools: tools::ReaderTools,
+    motion: motion::Motion,
+    viewport: Size<Pixels>,
+    compact_nav: bool,
     shelf_page: usize,
     sync: sync::Connection,
     root: PathBuf,
@@ -84,6 +99,7 @@ struct Reader {
     last_wheel_turn: Option<std::time::Instant>,
     busy: bool,
     panel: bool,
+    immersive: bool,
     filter: u8,
     notice: String,
     stale: Vec<Arc<RenderImage>>,
@@ -105,6 +121,10 @@ impl Reader {
             hovered: None,
             art: Default::default(),
             appearance: appearance::Appearance::load(&root),
+            tools: Default::default(),
+            motion: Default::default(),
+            viewport: window.viewport_size(),
+            compact_nav: false,
             shelf_page: 0,
             sync: sync::Connection::new(),
             root,
@@ -121,6 +141,7 @@ impl Reader {
             last_wheel_turn: None,
             busy: false,
             panel: false,
+            immersive: false,
             filter: 0,
             notice: String::new(),
             stale: vec![],
@@ -187,6 +208,7 @@ impl Reader {
         {
             self.stale.push(img);
         }
+        self.tools = Default::default();
         self.flow = None;
         self.front_open = false;
         self.panel = false;
@@ -230,10 +252,33 @@ impl Reader {
         })
         .detach();
     }
+    fn panel_visible(&self) -> bool {
+        self.panel && !self.immersive
+    }
+
+    fn set_immersive(&mut self, on: bool, _window: &Window) {
+        if self.immersive == on {
+            return;
+        }
+        self.immersive = on;
+        self.tools.overlay = None;
+        self.tools.query.blur();
+        if let Some(flow) = &mut self.flow {
+            flow.copy_menu = None;
+        }
+        #[cfg(target_os = "macos")]
+        _window.set_native_titlebar_visibility(!on);
+        if self.panel_visible()
+            && let Some(r) = &self.reading
+        {
+            self.reveal_chapter(r);
+        }
+    }
+
     fn layout(&self, window: &Window) -> Layout {
         let sz = window.viewport_size();
         let width =
-            (f32::from(sz.width) - 116. - if self.panel { 240. } else { 0. }).clamp(120., 780.);
+            (f32::from(sz.width) - 116. - if self.docked() { 240. } else { 0. }).clamp(120., 780.);
         Layout {
             columns: (width / (self.appearance.font as f32 * 0.56)).floor() as usize,
             rows: ((f32::from(sz.height) - 242.)
@@ -242,6 +287,16 @@ impl Reader {
         }
     }
     fn load(&mut self, id: String, at: Option<Location>, window: &Window, cx: &mut Context<Self>) {
+        self.load_at(id, at, None, window, cx);
+    }
+    fn load_at(
+        &mut self,
+        id: String,
+        at: Option<Location>,
+        within: Option<f32>,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) {
         let root = self.root.clone();
         let layout = self.layout(window);
         let width = (f32::from(window.viewport_size().width) * window.scale_factor())
@@ -253,16 +308,21 @@ impl Reader {
                 let book = lib.book(&id)?;
                 ensure!(!book.trashed, "这本书已移至最近删除");
                 let toc = Arc::new(lib.outline(&book)?);
-                let anchor = toc.open_at(&book, at);
-                let mut page = lib.page(&id, anchor, layout)?;
+                let mut anchor = toc.open_at(&book, at);
                 let source = if book.comic() {
                     None
                 } else {
                     let text = flow::Source::read(&lib, &book, anchor.part)?;
-                    page.position = anchor;
-                    page.fraction = text.fraction(anchor);
+                    if let Some(fraction) = within {
+                        anchor.offset = text.offset_at(fraction);
+                    }
                     Some(text)
                 };
+                let mut page = lib.page(&id, anchor, layout)?;
+                if let Some(text) = &source {
+                    page.position = anchor;
+                    page.fraction = text.fraction(anchor);
+                }
                 let image = page
                     .image
                     .as_deref()
@@ -271,11 +331,13 @@ impl Reader {
                 lib.displayed(&id, anchor, &page, at.is_some() || anchor != book.position)?;
                 let book = lib.book(&id)?;
                 let marks = lib.marks(&id)?;
+                let annotations = Arc::new(lib.annotations(&id)?);
                 Ok((
                     Reading {
                         book,
                         page,
                         marks,
+                        annotations,
                         toc,
                         image,
                     },
@@ -284,6 +346,13 @@ impl Reader {
             },
             |s, (reading, source)| {
                 s.flow = source.map(flow::Flow::new);
+                s.tools.overlay = None;
+                s.tools.query.blur();
+                if let Some(span) = s.tools.reveal.take()
+                    && let Some(flow) = &mut s.flow
+                {
+                    flow.select_span(span);
+                }
                 s.comic_strip = ScrollHandle::new();
                 s.comic_wheel = 0.;
                 let active = reading.toc.index(reading.page.position.part);
@@ -331,8 +400,12 @@ impl Reader {
                 self.synchronize(cx);
             }
             Action::Home => self.library(vec![], cx),
-            Action::Open(id) => self.load(id, None, window, cx),
+            Action::Open(id) => {
+                self.compact_nav = false;
+                self.load(id, None, window, cx);
+            }
             Action::Filter(n) => {
+                self.compact_nav = false;
                 self.hovered = None;
                 self.undo = None;
                 self.notice.clear();
@@ -340,7 +413,13 @@ impl Reader {
                 self.shelf_page = 0;
                 self.search = Default::default();
             }
-            Action::Sidebar => self.appearance.sidebar = !self.appearance.sidebar,
+            Action::Sidebar => {
+                if self.compact() {
+                    self.compact_nav = !self.compact_nav;
+                } else {
+                    self.appearance.sidebar = !self.appearance.sidebar;
+                }
+            }
             Action::Search => {
                 self.search.editing = true;
                 window.focus(&self.focus, cx);
@@ -355,17 +434,7 @@ impl Reader {
                 self.notice.clear();
                 self.sync.status.clear();
             }
-            Action::Spacing => {
-                self.appearance.spacing = if self.appearance.spacing > 1.9 {
-                    1.5
-                } else if self.appearance.spacing < 1.7 {
-                    1.85
-                } else {
-                    2.1
-                }
-            }
-            Action::Fit => self.appearance.fit_width = !self.appearance.fit_width,
-            Action::Flip => self.appearance.rtl = !self.appearance.rtl,
+            Action::Tool(tool) => self.tool_action(tool, window, cx),
             Action::List(on) => self.appearance.list = on,
             Action::ShelfPage(n) => self.shelf_page = n,
             Action::Pick => {
@@ -391,11 +460,33 @@ impl Reader {
             }
             Action::Night => self.appearance.night = !self.appearance.night,
             Action::Size(delta) => {
-                self.appearance.font = (self.appearance.font + delta).clamp(15, 35)
+                self.appearance.font = (self.appearance.font + delta).clamp(10, 42)
+            }
+            Action::CopyText => self.use_text(Intent::Copy, window, cx),
+            Action::SelectChapter => self.select_chapter(cx),
+            Action::ClearSelection => {
+                if let Some(flow) = &mut self.flow {
+                    flow.clear_selection();
+                }
+            }
+            Action::DismissCopyMenu => {
+                if let Some(flow) = &mut self.flow {
+                    flow.copy_menu = None;
+                }
+            }
+            Action::FocusMode => {
+                if self.reading.is_some() {
+                    self.set_immersive(!self.immersive, window);
+                }
             }
             Action::Panel => {
-                self.panel = !self.panel;
-                if self.panel
+                self.tools.overlay = None;
+                self.tools.query.blur();
+                self.panel = !self.panel_visible() || self.tools.pane != Pane::Contents;
+                self.tools.pane = Pane::Contents;
+                if self.immersive {
+                    self.set_immersive(false, window);
+                } else if self.panel
                     && let Some(r) = &self.reading
                 {
                     self.reveal_chapter(r);
@@ -461,6 +552,9 @@ impl Reader {
                             _ => None,
                         };
                         if let Some(at) = to {
+                            if self.compact() && matches!(a, Action::Jump(_)) {
+                                self.panel = false;
+                            }
                             self.load(id, Some(at), window, cx);
                         }
                     }
@@ -535,9 +629,17 @@ fn main() -> Result<()> {
         let bounds = Bounds::centered(None, size(px(1080.), px(760.)), cx);
         cx.open_window(
             WindowOptions {
+                #[cfg(target_os = "linux")]
+                app_id: Some("io.github.ayasukaran.rread".into()),
+                #[cfg(target_os = "linux")]
+                icon: Some(Arc::new(
+                    image::load_from_memory(include_bytes!("../icons/rime.png"))
+                        .expect("bundled Rime icon")
+                        .into_rgba8(),
+                )),
                 app_owns_titlebar_drag: cfg!(target_os = "macos"),
                 window_bounds: Some(WindowBounds::Windowed(bounds)),
-                window_min_size: Some(size(px(720.), px(560.))),
+                window_min_size: Some(size(px(320.), px(360.))),
                 titlebar: Some(TitlebarOptions {
                     title: Some("Rime".into()),
                     appears_transparent: cfg!(target_os = "macos"),

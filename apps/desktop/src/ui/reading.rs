@@ -1,94 +1,292 @@
 use super::*;
+use crate::tools::Overlay;
+
+struct FocusHint(Palette);
+impl Render for FocusHint {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        label("专注阅读   Tab 切换 · Esc 退出", 12., self.0.window)
+            .bg(rgb(self.0.ink))
+            .rounded_md()
+            .px_3()
+            .py_2()
+            .shadow_sm()
+    }
+}
 
 impl Reader {
-    pub(super) fn reader_ui(&self, r: &Reading, p: Palette, cx: &mut Context<Self>) -> Div {
-        let comic = r.book.comic();
+    fn reading_toolbar(&self, r: &Reading, p: Palette, cx: &mut Context<Self>) -> Div {
         let marked = r.marks.iter().any(|m| m.position == r.page.position);
-        let mut actions = row().flex_none().gap(px(5.));
-        if comic {
-            actions = actions
-                .child(btn(
-                    if self.appearance.fit_width {
-                        "适页"
-                    } else {
-                        "适宽"
-                    },
-                    "expand",
-                    Action::Fit,
-                    false,
+        let tiny = self.viewport.width < px(480.);
+        titlebar()
+            .w_full()
+            .h(px(60.))
+            .flex_none()
+            .pl(px(MAC + if tiny { 4. } else { 16. }))
+            .pr(px(if tiny { 8. } else { 21. }))
+            .gap(px(if tiny { 2. } else { 6. }))
+            .child(tool("back", Action::Home, false, p, cx))
+            .child(
+                title(r.book.title.clone(), 14., p.ink)
+                    .min_w_0()
+                    .flex_1()
+                    .truncate()
+                    .ml(px(if tiny { 1. } else { 6. })),
+            )
+            .when(!r.book.comic(), |d| {
+                d.child(tool(
+                    "search",
+                    Action::Tool(Tool::Tab(Pane::Find)),
+                    self.panel_visible() && self.tools.pane == Pane::Find,
                     p,
                     cx,
                 ))
-                .child(btn(
-                    if self.appearance.rtl {
-                        "右翻"
-                    } else {
-                        "左翻"
-                    },
-                    "swap",
-                    Action::Flip,
-                    self.appearance.rtl,
-                    p,
-                    cx,
-                ));
-        } else {
-            actions = actions
-                .child(
-                    row()
-                        .gap(px(3.))
-                        .rounded(px(10.))
-                        .bg(rgb(p.field))
-                        .px(px(2.))
-                        .child(btn("A−", "", Action::Size(-2), false, p, cx))
-                        .child(label(self.appearance.font.to_string(), 12., p.faint))
-                        .child(btn("A＋", "", Action::Size(2), false, p, cx)),
-                )
-                .child(tool("lines", Action::Spacing, false, p, cx));
-        }
-        actions = actions
-            .child(theme(self.appearance.night, p, cx))
+            })
             .child(tool(
                 if marked { "marked" } else { "bookmark" },
                 Action::Mark,
                 marked,
                 p,
                 cx,
-            ));
+            ))
+            .child(
+                tool("focus", Action::FocusMode, false, p, cx)
+                    .tooltip(move |_, cx| cx.new(|_| FocusHint(p)).into()),
+            )
+    }
+
+    fn progress_at(&self, x: Pixels) -> f32 {
+        let bounds = self.tools.progress_bounds.get();
+        ((x - bounds.left()) / bounds.size.width.max(px(1.))).clamp(0., 1.)
+    }
+
+    pub(super) fn reader_move(
+        &mut self,
+        e: &MouseMoveEvent,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.tools.scrub.is_some() {
+            self.tools.scrub = e.dragging().then(|| self.progress_at(e.position.x));
+            cx.notify();
+        } else {
+            self.text_move(e, w, cx);
+        }
+    }
+
+    pub(super) fn reader_up(&mut self, e: &MouseUpEvent, w: &mut Window, cx: &mut Context<Self>) {
+        if self.tools.scrub.take().is_some() {
+            let fraction = self.progress_at(e.position.x);
+            self.perform(Action::Tool(Tool::Seek(fraction)), w, cx);
+            cx.notify();
+        } else {
+            self.text_up(e, w, cx);
+        }
+    }
+
+    fn reading_footer(&self, r: &Reading, p: Palette, cx: &mut Context<Self>) -> Div {
+        let comic = r.book.comic();
+        let fraction = self.tools.scrub.unwrap_or(r.page.fraction).clamp(0., 1.);
+        let part = self
+            .tools
+            .scrub
+            .map_or(r.page.position.part, |f| r.seek_part(f));
+        let index = r.toc.index(part);
+        let total = r.toc.items.len();
+        let tight = self.available_width() < 480.;
+        let dragging = self.tools.scrub.is_some();
+        let active = dragging || (self.panel_visible() && self.tools.pane == Pane::Contents);
+        let title_text = if comic {
+            format!("第 {} / {} 页", index + 1, total)
+        } else if tight {
+            r.toc.caption(part)
+        } else {
+            r.toc.name(index).to_owned()
+        };
+        let chapter = afford("chapter-list", Action::Panel, cx)
+            .h(px(32.))
+            .min_w_0()
+            .gap(px(6.))
+            .rounded_md()
+            .px(px(6.))
+            .when(active, |d| d.bg(rgb(p.active)))
+            .hover(move |d| d.bg(rgb(p.hover)))
+            .child(glyph(
+                "contents",
+                17.,
+                if active { p.accent } else { p.muted },
+            ))
+            .child(
+                label(title_text, 13., if active { p.accent } else { p.ink })
+                    .truncate()
+                    .min_w_0(),
+            );
+        let prev_next = |forward: bool, cx: &mut Context<Self>| {
+            let forward_action = forward ^ (comic && self.appearance.rtl);
+            let allowed = if forward_action {
+                index + 1 < total
+            } else {
+                index > 0
+            };
+            let key = if forward {
+                "next-chapter"
+            } else {
+                "prev-chapter"
+            };
+            if allowed {
+                tool(
+                    key,
+                    Action::Tool(Tool::Chapter(if forward_action { 1 } else { -1 })),
+                    false,
+                    p,
+                    cx,
+                )
+                .into_any_element()
+            } else {
+                row()
+                    .size(px(32.))
+                    .flex_none()
+                    .justify_center()
+                    .opacity(0.32)
+                    .child(glyph(key, 17., p.muted))
+                    .into_any_element()
+            }
+        };
+        let bounds = self.tools.progress_bounds.clone();
+        // A continuous hit area above the buttons, even at minimum window width.
+        // Scrubbing previews the destination without loading or saving interim pages.
+        let track = row()
+            .id("book-progress")
+            .h(px(24.))
+            .w_full()
+            .flex_none()
+            .relative()
+            .cursor_pointer()
+            .child(
+                canvas(|_, _, _| (), move |b, _, _, _| bounds.set(b))
+                    .absolute()
+                    .inset_0(),
+            )
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(|s, e: &MouseDownEvent, _, cx| {
+                    if !s.busy {
+                        s.tools.scrub = Some(s.progress_at(e.position.x));
+                        cx.stop_propagation();
+                        cx.notify();
+                    }
+                }),
+            )
+            .child(
+                div()
+                    .relative()
+                    .w_full()
+                    .h(px(3.))
+                    .rounded_full()
+                    .bg(rgb(p.rule))
+                    .child(
+                        div()
+                            .h_full()
+                            .w(relative(fraction))
+                            .rounded_full()
+                            .bg(rgb(p.accent)),
+                    )
+                    .child(
+                        div()
+                            .absolute()
+                            .left(relative(fraction))
+                            .top(px(if dragging { -5. } else { -3. }))
+                            .ml(px(if dragging { -6.5 } else { -4.5 }))
+                            .size(px(if dragging { 13. } else { 9. }))
+                            .rounded_full()
+                            .bg(rgb(p.accent)),
+                    ),
+            );
+        let open = matches!(self.tools.overlay, Some(Overlay::Format));
+        let controls = row()
+            .w_full()
+            .flex_none()
+            .h(px(34.))
+            .child(row().min_w_0().flex_1().child(chapter))
+            .child(prev_next(false, cx))
+            .child(
+                row()
+                    .justify_center()
+                    .flex_none()
+                    .w(px(if tight { 41. } else { 60. }))
+                    .child(label(
+                        format!("{:.0}%", 100. * fraction),
+                        12.,
+                        if dragging { p.accent } else { p.muted },
+                    )),
+            )
+            .child(prev_next(true, cx))
+            .child(
+                row()
+                    .flex_1()
+                    .min_w_0()
+                    .justify_end()
+                    .gap(px(if tight { 0. } else { 6. }))
+                    .child(
+                        afford("typography", Action::Tool(Tool::Format), cx)
+                            .h(px(32.))
+                            .w(px(39.))
+                            .justify_center()
+                            .rounded(px(8.))
+                            .flex_none()
+                            .when(open, |d| d.bg(rgb(p.active)))
+                            .hover(move |d| d.bg(rgb(p.hover)))
+                            .when(!comic, |d| {
+                                d.child(title("Aa", 16., if open { p.accent } else { p.ink }))
+                            })
+                            .when(comic, |d| d.child(glyph("expand", 18., p.muted))),
+                    )
+                    .child(theme(self.appearance.night, p, cx)),
+            );
+        col()
+            .w_full()
+            .h(px(FOOTER_HEIGHT))
+            .flex_none()
+            .px(px(if tight { 12. } else { 28. }))
+            .child(track)
+            .child(controls)
+    }
+
+    pub(super) fn reader_ui(&self, r: &Reading, p: Palette, cx: &mut Context<Self>) -> Div {
+        let comic = r.book.comic();
+        let bars = self.motion.bars();
+        let side = self.motion.panel();
+        let compact = self.compact();
         let mut view = col()
             .size_full()
             .relative()
             .bg(rgb(p.paper))
-            .when(self.panel, |v| {
-                v.child(
-                    div()
-                        .absolute()
-                        .top_0()
-                        .bottom_0()
-                        .left_0()
-                        .w(px(240.))
-                        .child(side_surface(p, p.paper)),
-                )
-            })
-            .child(
-                row()
-                    .w_full()
-                    .h(px(60.))
-                    .flex_none()
-                    .pl(px(MAC + 16.))
-                    .pr(px(21.))
-                    .gap_2()
-                    .child(tool("back", Action::Home, false, p, cx))
-                    .child(tool("panel", Action::Panel, self.panel, p, cx))
-                    .child(div().h(px(16.)).w(px(1.)).bg(rgb(p.rule)).mx_1())
-                    .child(
-                        title(r.book.title.clone(), 14., p.ink)
-                            .truncate()
-                            .max_w(relative(0.36)),
-                    )
-                    .child(gap())
-                    .child(actions),
+            .overflow_hidden();
+        if side > 0. && !compact {
+            view = view.child(
+                div()
+                    .absolute()
+                    .top_0()
+                    .bottom_0()
+                    .left_0()
+                    .w(px(240. * side))
+                    .child(side_surface(p, p.paper)),
             );
-        if let Some(other) = r.book.conflict {
+        }
+        if bars > 0. {
+            view = view.child(
+                col()
+                    .flex_none()
+                    .h(px(60. * bars))
+                    .w_full()
+                    .justify_end()
+                    .overflow_hidden()
+                    .opacity(bars)
+                    .child(self.reading_toolbar(r, p, cx)),
+            );
+        }
+        if !self.immersive
+            && let Some(other) = r.book.conflict
+        {
             let msg = if comic {
                 format!("其他设备停在第 {} 页", other.part + 1)
             } else {
@@ -100,28 +298,41 @@ impl Reader {
             };
             view = view.child(
                 sheet(p)
-                    .mx_6()
-                    .child(label(msg, 13., p.ink).flex_1())
-                    .child(btn("保留本机", "", Action::Resolve(true), false, p, cx))
-                    .child(btn("使用远端", "", Action::Resolve(false), true, p, cx)),
+                    .mx_2()
+                    .px_1()
+                    .gap_1()
+                    .child(label(msg, 12., p.ink).flex_1().truncate().min_w_0())
+                    .child(btn("保留本机", "", Action::Resolve(true), false, p, cx).px_2())
+                    .child(btn("使用远端", "", Action::Resolve(false), true, p, cx).px_2()),
             );
         }
         let mut middle = row().flex_1().min_h_0().items_stretch();
-        if self.panel {
-            middle = middle.child(self.outline(r, p, cx));
+        if side > 0. && !compact {
+            middle = middle.child(
+                row()
+                    .w(px(240. * side))
+                    .flex_none()
+                    .h_full()
+                    .justify_end()
+                    .overflow_hidden()
+                    .opacity(side)
+                    .child(self.reader_drawer(r, p, cx)),
+            );
         }
-        let mut pages = col().min_w_0().flex_1().items_center();
+        let mut pages = col().min_w_0().flex_1().items_center().overflow_hidden();
         let mut canvas = col()
             .w_full()
             .flex_1()
             .min_h_0()
             .items_center()
-            .when(comic, |v| v.px(px(42.)))
-            .pt(px(16.));
+            .when(comic, |v| {
+                v.px(px(if compact { 6. } else { 34. } * bars))
+                    .pt(px(16. * bars))
+            })
+            .when(!comic, |v| v.pt(px(24. - 8. * bars)));
         if let Some(image) = r.image.as_ref() {
             canvas = if self.appearance.fit_width {
                 let size = image.size(0);
-                let ratio = (size.height.0 as f32) / (size.width.0.max(1) as f32);
                 canvas.child(
                     div()
                         .id(("strip", r.page.position.part as usize))
@@ -131,7 +342,9 @@ impl Reader {
                         .child(
                             div()
                                 .w_full()
-                                .aspect_ratio(1. / ratio)
+                                .aspect_ratio(
+                                    size.width.0.max(1) as f32 / size.height.0.max(1) as f32,
+                                )
                                 .child(img(image.clone()).size_full()),
                         ),
                 )
@@ -143,103 +356,71 @@ impl Reader {
                 )
             };
         } else if let Some(flow) = &self.flow {
-            let lines = flow.rows.clone();
-            let size = self.appearance.font as f32;
-            let (width, height) = (flow.width, flow.line_height);
-            let family = flow.font.clone();
-            canvas = canvas.child(
-                uniform_list("reading-lines", flow.row_count(), move |visible, _, _| {
-                    visible
-                        .map(|i| {
-                            let Some(line) = lines.get(i) else {
-                                return row().w_full().h(height);
-                            };
-                            row().w_full().h(height).justify_center().child(
-                                div()
-                                    .w(width)
-                                    .font(family.clone())
-                                    .text_color(rgb(p.ink))
-                                    .whitespace_nowrap()
-                                    .text_size(px(size + if line.heading { 5. } else { 0. }))
-                                    .when(line.heading, |d| d.font_weight(FontWeight::SEMIBOLD))
-                                    .line_height(height)
-                                    .child(line.text.clone()),
-                            )
-                        })
-                        .collect()
+            canvas = canvas
+                .pb(flow.bottom_gap() + px(24. * (1. - bars)))
+                .child(self.text_pages(flow, r, p, cx));
+        }
+        pages = pages.child(
+            canvas
+                .id("reading-canvas")
+                .when(!comic, |d| {
+                    d.on_mouse_down(MouseButton::Left, cx.listener(Self::text_down))
+                        .on_mouse_down(MouseButton::Right, cx.listener(Self::text_down))
                 })
-                .size_full()
-                .track_scroll(&flow.handle),
+                .when(comic, |d| {
+                    d.on_scroll(cx.listener(|s, e, w, cx| s.wheel_comic(e, w, cx)))
+                        .on_click(cx.listener(|s, _, w, cx| s.perform(Action::FocusMode, w, cx)))
+                }),
+        );
+        if bars > 0. {
+            pages = pages.child(
+                col()
+                    .w_full()
+                    .flex_none()
+                    .h(px(FOOTER_HEIGHT * bars))
+                    .overflow_hidden()
+                    .opacity(bars)
+                    .child(self.reading_footer(r, p, cx)),
             );
         }
-        pages = pages.child(canvas.when(comic, |d| {
-            d.on_scroll(cx.listener(|s, e, w, cx| {
-                s.wheel_comic(e, w, cx);
-            }))
-        }));
-        let reversed = comic && self.appearance.rtl;
-        let left = if reversed { r.page.next } else { r.page.prev };
-        let right = if reversed { r.page.prev } else { r.page.next };
-        let mut pager = row()
-            .items_center()
-            .gap(px(16.))
-            .w_full()
-            .max_w(px(762.))
-            .py(px(12.))
-            .flex_none();
-        let info = if comic {
-            format!("{} / {} 页", r.page.position.part + 1, r.book.parts)
-        } else {
-            r.toc.caption(r.page.position.part)
-        };
-        let go = |key: &'static str, at: Option<Location>, cx: &mut Context<Self>| {
-            let action = if let Some(flow) = &self.flow {
-                let forward = key == "right";
-                flow.can_move(forward)
-                    .then_some(if forward { Action::Next } else { Action::Prev })
-            } else {
-                at.map(Action::Jump)
-            };
-            if let Some(action) = action {
-                tool(key, action, false, p, cx).into_any_element()
-            } else {
-                row()
-                    .size(px(32.))
-                    .justify_center()
-                    .opacity(0.38)
-                    .child(glyph(key, 18., p.muted))
-                    .into_any_element()
-            }
-        };
-        pager = pager
-            .child(go("left", left, cx))
-            .child(
-                label(info, 12., p.muted)
-                    .max_w(relative(0.36))
-                    .truncate()
-                    .flex_none(),
-            )
-            .child(
-                div()
-                    .flex_1()
-                    .h(px(3.))
-                    .rounded_full()
-                    .bg(rgb(p.rule))
-                    .child(
-                        div()
-                            .w(relative(r.page.fraction))
-                            .h_full()
-                            .rounded_full()
-                            .bg(rgb(p.accent)),
-                    ),
-            )
-            .child(title(format!("{:.0}%", r.page.fraction * 100.), 12., p.muted).flex_none())
-            .child(go("right", right, cx));
-        pages = pages.child(row().justify_center().w_full().px_8().child(pager));
-        view.child(middle.child(pages))
+        view = view.child(middle.child(pages));
+        if self.immersive {
+            view = view.child(drag_region().h(px(if comic { 14. } else { 24. })));
+        }
+        if compact && side > 0. {
+            view = view
+                .child(
+                    div()
+                        .absolute()
+                        .inset_0()
+                        .bg(rgba(0x060a1954))
+                        .opacity(side)
+                        .occlude()
+                        .on_mouse_down(
+                            MouseButton::Left,
+                            cx.listener(|s, _, w, cx| {
+                                cx.stop_propagation();
+                                s.perform(Action::Tool(Tool::ClosePanel), w, cx);
+                            }),
+                        ),
+                )
+                .child(
+                    col()
+                        .absolute()
+                        .top_0()
+                        .bottom_0()
+                        .left(px((side - 1.) * 248.))
+                        .w(px(248.))
+                        .bg(rgb(p.window))
+                        .occlude()
+                        .shadow_lg()
+                        .child(side_surface(p, p.window))
+                        .child(titlebar().h(px(46.)).flex_none())
+                        .child(self.reader_drawer(r, p, cx)),
+                );
+        }
+        view
     }
-}
-impl Reader {
     fn chapter_start(&self, r: &Reading) -> usize {
         // Bookmark header, at least one bookmark/empty row and the contents header.
         2 + r.marks.len().max(1) + usize::from(r.toc.front > 0)
@@ -343,13 +524,7 @@ impl Reader {
         )
         .size_full()
         .track_scroll(&self.toc_scroll);
-        div()
-            .w(px(240.))
-            .flex_none()
-            .h_full()
-            .min_h_0()
-            .py_2()
-            .child(rows)
+        div().w_full().flex_1().min_h_0().py_1().child(rows)
     }
 
     pub(crate) fn reveal_chapter(&self, r: &Reading) {
