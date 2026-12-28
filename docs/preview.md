@@ -1,0 +1,29 @@
+# 发布 Rime Preview
+
+[Build & publish Preview](../.github/workflows/preview.yml) 从同一个提交构建 macOS Apple 芯片、macOS Intel、Windows x64、Linux x64 和 Linux ARM64。每个平台产出一个阅读器 ZIP 和一个服务端 ZIP。Android 和 PICO 安装包在维护者本地签名，按需随同一版本发布。iOS 在[另一个任务](../.github/workflows/ios.yml)验证，Preview 不包含 IPA。
+
+## 从主分支发布
+
+1. 更新 Cargo 工作区版本和锁文件，核对各端的版本号与构建号。更新内容可写入 `docs/releases/vX.Y.Z-preview.N.md`，工作流会自动附上下载表。
+2. 推送主分支。在 Actions 选择 **Build & publish Preview**，从主分支运行并填写预览序号 `number`，从 1 开始。默认勾选 `publish`，发布后标为 Pre-release，`make_latest` 固定为 `false`。仅验证构建时取消勾选，文件保留三天。
+3. 也可以推送指向该提交的 `vX.Y.Z-preview.N` 标签触发同一流程。只选一种触发方式。流水线会拒绝错误版本号、正式版标签和覆盖已公开版本。
+
+## 同时提供移动端安装包
+
+沿用上一次 Preview 的开发证书，在本地给两个非调试 ARM64 APK 签名。先执行 `apksigner verify --print-certs` 和 `zipalign -c -P 16 4`，核对证书、版本、包名与对齐。请在仓库根目录使用已推送的源代码提交。例如准备 0.1.4 的第一版预览时，可在运行构建任务前创建草稿。
+
+~~~sh
+gh release create v0.1.4-preview.1 --target "$(git rev-parse HEAD)" \
+  --draft --prerelease --latest=false --title "Rime 0.1.4 Preview 1" \
+  --notes "等待跨平台构建和校验" \
+  dist/Rime-Android-arm64.apk dist/Rime-PICO-Space-Pro-arm64.apk
+gh workflow run preview.yml --ref main -f number=1 -f publish=true -f require_mobile=true
+~~~
+
+两个 APK 必须同时提供。工作流读取同一标签、同一提交的预发布草稿，核对 Android 包名、版本、ARM64 架构、调试标记和签名证书指纹。签名密钥保留在本机。没有提供 APK 时可单独发布桌面和服务端，下载表会按实际附件生成。
+
+## 核验和重试
+
+工作流运行测试，核对 ZIP 内容与完整性，生成 `SHA256SUMS`。只有全部附件上传完成且 GitHub 返回的文件名、字节数及 SHA-256 与本地结果相符才公开草稿。上传意外中断时，在同一次运行中重试失败的任务可复用校验一致的文件。遇到同名内容不一致的文件会停止。请核对草稿和提交，已公开的版本用新序号修正。
+
+本地执行 `python3 scripts/test-preview.py` 可离线验证发布保护规则，需要 Python 3.11 或更新版本。正式签名、Apple 公证及增量更新源独立管理，见[客户端更新](updates.md)。

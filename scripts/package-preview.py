@@ -47,6 +47,12 @@ def main():
             raise ValueError("Unexpected files in the preview application")
     else:
         reader = [(BUILD / ("rime" + ext), "rime" + ext)]
+    if system == "linux":
+        icons = ROOT / "apps" / "desktop" / "icons"
+        reader.extend([
+            (icons / "rime.png", "share/icons/hicolor/256x256/apps/io.github.ayasukaran.rread.png"),
+            (icons / "io.github.ayasukaran.rread.desktop", "share/applications/io.github.ayasukaran.rread.desktop"),
+        ])
     OUTPUT.mkdir(parents=True, exist_ok=True)
     package(f"Rime-{suffix}", reader)
     server = "rime-server" + ext

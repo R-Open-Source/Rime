@@ -1,12 +1,47 @@
-name: Build preview packages
-on: workflow_dispatch
+name: Build & publish Preview
+on:
+  push:
+    tags:
+      - 'v*-preview.*'
+  workflow_dispatch:
+    inputs:
+      publish:
+        description: Publish a GitHub Pre-release after all checks pass
+        type: boolean
+        default: true
+      number:
+        description: Preview number for the workspace version (ignored on tags)
+        type: string
+        default: '1'
+      require_mobile:
+        description: Require both locally signed APKs in the matching draft
+        type: boolean
+        default: false
 
-# Only the maintainer publishes a release after reviewing the files.
 permissions:
   contents: read
 
 jobs:
+  plan:
+    runs-on: ubuntu-24.04
+    outputs:
+      tag: ${{ steps.version.outputs.tag }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Test publication guards offline
+        run: python3 scripts/test-preview.py
+      - id: version
+        name: Check Preview tag and source version
+        env:
+          NUMBER: ${{ inputs.number }}
+          PUBLISH: ${{ github.event_name == 'push' || inputs.publish }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+        run: python3 scripts/publish-preview.py plan >> "$GITHUB_OUTPUT"
+
   package:
+    needs: plan
     name: Rime (${{ matrix.runner }})
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 70
@@ -29,9 +64,13 @@ jobs:
         with:
           python-version: '3.12'
       - name: Select stable Rust
-        run: rustup update stable --no-self-update
+        run: |
+          rustup update stable --no-self-update
+          rustup default stable
       - name: Build the desktop reader and self-hosted server
         run: cargo build --locked --release -p rime -p rime-server
+      - name: Run the release tests
+        run: cargo test --locked --release -p rime -p rime-protocol -p rime-core -p rime-server
       - name: Assemble and verify the macOS bundle
         if: runner.os == 'macOS'
         run: ./scripts/macos.sh
@@ -44,3 +83,29 @@ jobs:
           if-no-files-found: error
           compression-level: 0
           retention-days: 3
+
+  publish:
+    if: github.event_name == 'push' || inputs.publish
+    needs: [plan, package]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    concurrency:
+      group: preview-${{ needs.plan.outputs.tag }}
+      cancel-in-progress: false
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: rime-*
+          merge-multiple: true
+          path: target/preview
+      - name: Verify archives and staged mobile apps, then publish the Preview
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PREVIEW_TAG: ${{ needs.plan.outputs.tag }}
+          REQUIRE_MOBILE: ${{ inputs.require_mobile }}
+        run: python3 scripts/publish-preview.py publish
