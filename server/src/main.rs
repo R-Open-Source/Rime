@@ -86,6 +86,7 @@ async fn catalog(State(s): State<Shared>, Query(q): Query<After>) -> Api<Json<Ca
     Ok(Json(Catalog {
         server: s.server.clone(),
         shelf_edits: true,
+        annotations: true,
         items: rows
             .iter()
             .map(|row| {
@@ -309,6 +310,58 @@ async fn save_mark(
     Ok(StatusCode::NO_CONTENT)
 }
 
+#[derive(Deserialize)]
+struct AfterAnnotation {
+    #[serde(default)]
+    after: String,
+}
+
+async fn list_annotations(
+    State(s): State<Shared>,
+    Path(id): Path<String>,
+    Query(q): Query<AfterAnnotation>,
+) -> Api<Json<Vec<Value>>> {
+    if !valid_id(&id) || (!q.after.is_empty() && Uuid::parse_str(&q.after).is_err()) {
+        return Err(BAD);
+    }
+    Ok(Json(query_scalar("SELECT body FROM annotations WHERE book=$1 AND annotation_id>$2 ORDER BY annotation_id LIMIT $3")
+        .bind(id).bind(q.after).bind(PAGE_SIZE).fetch_all(&s.pool).await?))
+}
+
+async fn save_annotations(
+    State(s): State<Shared>,
+    Path(id): Path<String>,
+    Json(batch): Json<Vec<Annotation>>,
+) -> Api<StatusCode> {
+    if !valid_id(&id) || batch.is_empty() || batch.len() > PAGE_SIZE as usize {
+        return Err(BAD);
+    }
+    let b = book(&s, &id).await?;
+    if matches!(b.meta.format.as_str(), "zip" | "cbz")
+        || batch
+            .iter()
+            .any(|a| Uuid::parse_str(&a.id).is_err() || !a.valid(b.meta.parts))
+    {
+        return Err(BAD);
+    }
+    let mut tx = s.pool.begin().await?;
+    lock(&mut tx).await?;
+    let mut changed = false;
+    for a in batch {
+        // Annotation versions are immutable. A tombstone always wins a replay.
+        changed |= query("INSERT INTO annotations(book,annotation_id,body) VALUES($1,$2,$3)
+            ON CONFLICT(book,annotation_id) DO UPDATE SET body=excluded.body
+            WHERE NOT (annotations.body->>'deleted')::boolean AND (excluded.body->>'deleted')::boolean")
+            .bind(&id).bind(&a.id).bind(serde_json::to_value(&a)?)
+            .execute(&mut *tx).await?.rows_affected()>0;
+    }
+    if changed {
+        publish(&mut tx, &id).await?;
+    }
+    tx.commit().await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
     let token = env::var("RIME_TOKEN")
@@ -351,6 +404,13 @@ async fn main() -> anyhow::Result<()> {
                 include_str!("../migrations/0002_shelf.sql").into(),
                 false,
             ),
+            Migration::new(
+                3,
+                "annotations".into(),
+                MigrationType::Simple,
+                include_str!("../migrations/0003_annotations.sql").into(),
+                false,
+            ),
         ]
         .into(),
         ..Migrator::DEFAULT
@@ -380,6 +440,10 @@ async fn main() -> anyhow::Result<()> {
         .route("/v1/books/{id}/shelf", put(edit_shelf))
         .route("/v1/books/{id}/progress", put(advance))
         .route("/v1/books/{id}/marks", get(list_marks).put(save_mark))
+        .route(
+            "/v1/books/{id}/annotations",
+            get(list_annotations).put(save_annotations),
+        )
         .layer(DefaultBodyLimit::max(BLOCK))
         .layer(middleware::from_fn_with_state(s.clone(), authorize))
         .route("/health", get(|| async { "ok" }))

@@ -47,7 +47,7 @@ impl ShelfEdit {
         }
     }
 }
-#[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, PartialEq, Eq, PartialOrd, Ord)]
 pub struct Location {
     pub part: u32,
     pub offset: u32,
@@ -107,6 +107,38 @@ pub struct Mark {
     pub label: String,
     pub deleted: bool,
 }
+/// Exclusive end. All offsets count UTF-16 units of the imported text.
+#[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)]
+pub struct TextRange {
+    pub start: Location,
+    pub end: Location,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
+pub struct Annotation {
+    pub id: String,
+    pub range: TextRange,
+    pub underline: bool,
+    pub note: String,
+    pub deleted: bool,
+}
+
+impl Annotation {
+    pub fn valid(&self, parts: u32) -> bool {
+        self.range.start < self.range.end
+            && self.range.end.part < parts
+            && self.range.start.offset <= 65536
+            && self.range.end.offset <= 65536
+            && self.note.len() <= 4096
+            && !self.note.contains('\0')
+            && if self.deleted {
+                self.note.is_empty() && !self.underline
+            } else {
+                self.underline || !self.note.trim().is_empty()
+            }
+    }
+}
+
 #[derive(Serialize, Deserialize, Debug)]
 pub struct Item {
     pub meta: Meta,
@@ -121,6 +153,8 @@ pub struct Catalog {
     pub server: String,
     #[serde(default)]
     pub shelf_edits: bool,
+    #[serde(default)]
+    pub annotations: bool,
     pub items: Vec<Item>,
 }
 #[derive(Serialize, Deserialize, Debug)]

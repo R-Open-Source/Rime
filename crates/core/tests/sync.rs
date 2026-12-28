@@ -175,6 +175,40 @@ fn sync_across_devices() -> anyhow::Result<()> {
     b.sync(&cfg)?;
     assert_eq!(b.book(id)?.title, "清晨的海边");
     assert_eq!(b.marks(id)?[0].position, latest);
+    // Personal notes are independent of bookmarks, shelf names and progress.
+    let range = rime_core::TextRange {
+        start: pos(0),
+        end: Location { part: 1, offset: 3 },
+    };
+    a.save_annotation(id, None, range, true, "等风来")?;
+    let local = a.annotations(id)?.remove(0).entry;
+    a.send_reading(&cfg, id)?;
+    assert_eq!(b.sync(&cfg)?.received_bytes, 0);
+    let got = b.annotations(id)?.remove(0);
+    assert_eq!(got.entry, local);
+    assert!(got.excerpt.contains("开端"));
+    assert_eq!(b.marks(id)?.len(), 1);
+    b.save_annotation(id, Some(&local.id), range, true, "新批注")?;
+    a.save_annotation(id, Some(&local.id), range, false, "另一台的想法")?;
+    a.sync(&cfg)?;
+    b.sync(&cfg)?;
+    a.sync(&cfg)?;
+    let both = a.annotations(id)?;
+    assert_eq!(both.len(), 2);
+    for saved in both {
+        a.save_annotation(id, Some(&saved.entry.id), range, false, "")?;
+    }
+    a.sync(&cfg)?;
+    b.sync(&cfg)?;
+    assert!(b.annotations(id)?.is_empty());
+    assert_eq!(a.book(id)?.position, pos(1));
+    // Exercise pagination without uploading any original books again.
+    for i in 0..55 {
+        b.save_annotation(id, None, range, i % 2 == 0, &format!("test {i}"))?;
+    }
+    assert_eq!(b.sync(&cfg)?.sent_bytes, 0);
+    a.sync(&cfg)?;
+    assert_eq!(a.annotations(id)?.len(), 55);
     // Read offline, mark the new position, then remove the book before
     // connecting. A different device must restore the latest local changes.
     b.save(id, pos(2))?;

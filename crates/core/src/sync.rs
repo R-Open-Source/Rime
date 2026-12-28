@@ -22,6 +22,7 @@ pub struct SyncReport {
     pub downloaded: u32,
     pub conflicts: u32,
     pub shelf_conflicts: u32,
+    pub annotations_pending: bool,
     pub sent_bytes: u64,
     pub received_bytes: u64,
 }
@@ -98,7 +99,12 @@ impl Library {
             "服务器已改变"
         );
         self.flush_progress(&remote, &self.book(id)?)?;
-        self.push_marks(&remote, id)
+        self.push_marks(&remote, id)?;
+        ensure!(
+            !self.push_annotations(&remote, id, device.annotations)?,
+            "本机批注已保留，升级同步服务后可同步"
+        );
+        Ok(())
     }
     /// An offline reader can move a book to the trash straight after reading.
     /// Push outstanding records for those known originals, without registering
@@ -110,6 +116,7 @@ impl Library {
              WHERE NOT EXISTS(SELECT 1 FROM shelf WHERE book=books.id AND trashed)
                 OR (u.book IS NOT NULL AND
                     (books.dirty OR EXISTS(SELECT 1 FROM marks WHERE book=books.id AND dirty)
+                     OR EXISTS(SELECT 1 FROM annotations WHERE book=books.id AND dirty)
                      OR EXISTS(SELECT 1 FROM outbox WHERE book=books.id)))
              ORDER BY books.touched DESC, books.rowid DESC"
         ))?;
@@ -139,6 +146,10 @@ impl Library {
             .setting(cursor_key)?
             .unwrap_or_else(|| "0".into())
             .parse::<i64>()?;
+        // Replay metadata once if an earlier client has advanced past annotations.
+        if first.annotations && self.setting("annotations_ready")?.is_none() {
+            cursor = 0;
+        }
         Uuid::parse_str(&first.server)?;
         let binding = format!("{}#{}", remote.base, first.server);
         if let Some(old) = self.setting("binding")? {
@@ -190,6 +201,8 @@ impl Library {
             }
             self.flush_progress(&remote, &b)?;
             self.push_marks(&remote, &b.id)?;
+            report.annotations_pending |=
+                self.push_annotations(&remote, &b.id, first.annotations)?;
         }
         if self.push_shelf(&remote, pending, &mut report)? {
             self.push_shelf(&remote, self.pending_shelf()?, &mut report)?;
@@ -218,6 +231,9 @@ impl Library {
                     self.merge_shelf(id, &entry.shelf, Some(&entry.meta), None)?;
                     self.record_uploaded(id)?;
                     self.pull_state(&remote, entry)?;
+                    if first.annotations && !matches!(entry.meta.format.as_str(), "cbz" | "zip") {
+                        self.pull_annotations(&remote, &entry.meta)?;
+                    }
                 }
                 self.db.execute(
                     "INSERT OR REPLACE INTO settings(key,val) VALUES(?,?)",
@@ -228,6 +244,12 @@ impl Library {
             if page.items.len() < PAGE_SIZE as usize {
                 break;
             }
+        }
+        if first.annotations {
+            self.db.execute(
+                "INSERT OR IGNORE INTO settings(key,val) VALUES('annotations_ready','1')",
+                [],
+            )?;
         }
         report.conflicts = self.db.query_row(
             "SELECT count(*) FROM books WHERE remote_part IS NOT NULL
@@ -447,6 +469,71 @@ impl Library {
                 "UPDATE marks SET dirty=0 WHERE id=? AND deleted=?",
                 params![m.id, m.deleted],
             )?;
+        }
+        Ok(())
+    }
+    fn push_annotations(&mut self, r: &Remote, id: &str, supported: bool) -> Result<bool> {
+        if !supported {
+            return Ok(self
+                .db
+                .prepare("SELECT 1 FROM annotations WHERE book=? AND dirty")?
+                .exists([id])?);
+        }
+        loop {
+            let edits = {
+                let mut q=self.db.prepare("SELECT payload FROM annotations WHERE book=? AND dirty ORDER BY deleted,id LIMIT ?")?;
+                let mut rows = q.query(params![id, PAGE_SIZE])?;
+                let mut batch = Vec::<Annotation>::new();
+                while let Some(row) = rows.next()? {
+                    batch.push(serde_json::from_str(&row.get::<_, String>(0)?)?);
+                }
+                batch
+            };
+            if edits.is_empty() {
+                break;
+            }
+            let response = r
+                .agent
+                .put(format!("{}/{id}/annotations", r.base))
+                .header("authorization", &r.auth)
+                .send_json(&edits)?;
+            ensure!(response.status().as_u16() == 204, "批注提交失败");
+            let tx = self.db.transaction()?;
+            for a in edits {
+                // A local delete during this request still needs to be sent.
+                tx.execute(
+                    "UPDATE annotations SET dirty=0 WHERE book=? AND id=? AND deleted=?",
+                    params![id, a.id, a.deleted],
+                )?;
+            }
+            tx.commit()?;
+        }
+        Ok(false)
+    }
+
+    fn pull_annotations(&mut self, r: &Remote, meta: &Meta) -> Result<()> {
+        let mut after = String::new();
+        loop {
+            let batch: Vec<Annotation> = r
+                .agent
+                .get(format!("{}/{}/annotations?after={after}", r.base, meta.id))
+                .header("authorization", &r.auth)
+                .call()?
+                .body_mut()
+                .read_json()?;
+            ensure!(batch.len() <= PAGE_SIZE as usize, "批注分页过大");
+            for a in &batch {
+                ensure!(
+                    a.id > after && Uuid::parse_str(&a.id).is_ok(),
+                    "无效的批注顺序"
+                );
+                after.clone_from(&a.id);
+            }
+            let last = batch.len() < PAGE_SIZE as usize;
+            self.merge_annotations(&meta.id, meta.parts, batch)?;
+            if last {
+                break;
+            }
         }
         Ok(())
     }

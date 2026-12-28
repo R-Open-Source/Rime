@@ -1,4 +1,7 @@
 //! Local-first library. Every title is identified by the digest of its original file.
+mod annotations;
+pub use annotations::{Passage, SavedAnnotation, SearchPage};
+pub use rime_protocol::{Annotation, TextRange};
 mod formats;
 mod outline;
 pub use outline::Outline;

@@ -42,3 +42,13 @@ CREATE TABLE IF NOT EXISTS shelf_outbox(
   book TEXT NOT NULL REFERENCES shelf(book), field TEXT NOT NULL,
   payload TEXT NOT NULL, PRIMARY KEY(book,field)
 ) WITHOUT ROWID;
+
+-- An edit creates a fresh ID and retires the previous ID atomically.
+-- A retry or a late replica cannot bring a deleted note back.
+CREATE TABLE IF NOT EXISTS annotations(
+  book TEXT NOT NULL REFERENCES books(id),
+  id TEXT NOT NULL, payload TEXT NOT NULL, excerpt TEXT NOT NULL,
+  deleted INTEGER NOT NULL DEFAULT 0, dirty INTEGER NOT NULL DEFAULT 1,
+  PRIMARY KEY (book,id)
+) WITHOUT ROWID;
+CREATE INDEX IF NOT EXISTS pending_annotations ON annotations(book, dirty);
