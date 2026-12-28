@@ -50,7 +50,7 @@ pico-cli emulator list
 
 ## iPhone 和 iPad
 
-工程支持 iOS 17 及以上，当前为 Apple Silicon 模拟器和 ARM64 真机生成静态库。需要完整的 Xcode 和 iOS SDK。
+工程支持 iOS 17 及以上，需要完整的 Xcode 和 iOS SDK。真机使用 ARM64。模拟器按主机架构生成静态库，Intel Mac 请把下方的 `aarch64-apple-ios-sim` 换成 `x86_64-apple-ios`。
 
 ~~~sh
 rustup target add aarch64-apple-ios-sim aarch64-apple-ios

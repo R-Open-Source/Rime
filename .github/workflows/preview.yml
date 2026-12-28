@@ -6,10 +6,10 @@ on:
   workflow_dispatch:
     inputs:
       apple_runner:
-        description: Apple Silicon runner image
+        description: Host for the Apple Silicon build (Intel hosts cross-compile)
         type: choice
-        options: [macos-26, macos-15]
-        default: macos-26
+        options: [macos-15-intel, macos-26, macos-15]
+        default: macos-15-intel
       publish:
         description: Publish a GitHub Pre-release after all checks pass
         type: boolean
@@ -47,13 +47,19 @@ jobs:
 
   package:
     needs: plan
-    name: Rime (${{ matrix.runner }})
+    name: Rime (${{ matrix.platform }})
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 70
     strategy:
       fail-fast: false
       matrix:
-        runner: [ubuntu-24.04, ubuntu-24.04-arm, windows-2025, "${{ inputs.apple_runner || 'macos-26' }}", macos-15-intel]
+        include:
+          - { platform: linux-x86_64, runner: ubuntu-24.04 }
+          - { platform: linux-aarch64, runner: ubuntu-24.04-arm }
+          - { platform: windows-x86_64, runner: windows-2025 }
+          - { platform: macos-x86_64, runner: macos-15-intel }
+          - platform: macos-aarch64
+            runner: ${{ inputs.apple_runner || 'macos-15-intel' }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -72,18 +78,33 @@ jobs:
         run: |
           rustup update stable --no-self-update
           rustup default stable
+      - name: Prepare Apple Silicon cross-compilation on an Intel host
+        if: matrix.platform == 'macos-aarch64' && runner.arch == 'X64'
+        run: |
+          rustup target add aarch64-apple-darwin
+          echo "CARGO_BUILD_TARGET=aarch64-apple-darwin" >> "$GITHUB_ENV"
       - name: Build the desktop reader and self-hosted server
         run: cargo build --locked --release -p rime -p rime-server
-      - name: Run the release tests
-        run: cargo test --locked --release -p rime -p rime-protocol -p rime-core -p rime-server
-      - name: Assemble and verify the macOS bundle
+      - name: Run native tests or link cross-target test binaries
+        shell: bash
+        run: |
+          flags=()
+          if [[ -n "${CARGO_BUILD_TARGET:-}" ]]; then flags+=(--no-run); fi
+          cargo test --locked --release -p rime -p rime-protocol -p rime-core -p rime-server "${flags[@]}"
+      - name: Assemble and verify the macOS bundle and server architecture
         if: runner.os == 'macOS'
-        run: ./scripts/macos.sh
+        env:
+          ARCH: ${{ matrix.platform == 'macos-aarch64' && 'arm64' || 'x86_64' }}
+        run: |
+          ./scripts/macos.sh
+          base="target/${CARGO_BUILD_TARGET:+$CARGO_BUILD_TARGET/}release"
+          lipo "$base/Rime.app/Contents/MacOS/Rime" -verify_arch "$ARCH"
+          lipo "$base/rime-server" -verify_arch "$ARCH"
       - name: Package the reader and server separately
         run: python scripts/package-preview.py
       - uses: actions/upload-artifact@v4
         with:
-          name: rime-${{ matrix.runner }}
+          name: rime-${{ matrix.platform }}
           path: target/preview/
           if-no-files-found: error
           compression-level: 0

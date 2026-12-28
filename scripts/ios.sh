@@ -7,10 +7,12 @@ if ! xcrun --sdk iphoneos --show-sdk-path >/dev/null; then
 fi
 export IPHONEOS_DEPLOYMENT_TARGET=17.0
 ./scripts/mobile-bindings.sh ios
+sim=aarch64-apple-ios-sim
+if [[ "$(uname -m)" == x86_64 ]]; then sim=x86_64-apple-ios; fi
 case "${1:-all}" in
     device) targets=(aarch64-apple-ios) ;;
-    simulator) targets=(aarch64-apple-ios-sim) ;;
-    all) targets=(aarch64-apple-ios-sim aarch64-apple-ios) ;;
+    simulator) targets=("$sim") ;;
+    all) targets=("$sim" aarch64-apple-ios) ;;
     *) echo "Usage: $0 [device|simulator|all]" >&2; exit 1 ;;
 esac
 for triple in "${targets[@]}"; do

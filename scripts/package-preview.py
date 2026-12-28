@@ -9,7 +9,10 @@ import zipfile
 
 ROOT = Path(__file__).resolve().parents[1]
 TARGET = ROOT / os.environ.get("CARGO_TARGET_DIR", "target")
-BUILD = TARGET / "release"
+TRIPLE = os.environ.get("CARGO_BUILD_TARGET", "")
+if TRIPLE and TRIPLE not in {"x86_64-apple-darwin", "aarch64-apple-darwin"}:
+    raise ValueError("Only native or macOS cross-target preview builds are supported")
+BUILD = TARGET / TRIPLE / "release"
 OUTPUT = TARGET / "preview"
 
 
@@ -47,6 +50,10 @@ def main():
     system = {"darwin": "macos", "linux": "linux", "win32": "windows"}[sys.platform]
     machine = platform.machine().lower()
     arch = {"amd64": "x86_64", "arm64": "aarch64"}.get(machine, machine)
+    if TRIPLE:
+        if system != "macos":
+            raise ValueError("A macOS preview requires a Mac build host")
+        arch = TRIPLE.split("-")[0]
     suffix = f"{system}-{arch}"
     ext = ".exe" if sys.platform == "win32" else ""
     app = BUILD / "Rime.app"

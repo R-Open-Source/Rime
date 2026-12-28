@@ -28,7 +28,7 @@ PY
 fi
 
 cargo build --locked -p rime "${flags[@]}"
-target="${CARGO_TARGET_DIR:-target}/$profile"
+target="${CARGO_TARGET_DIR:-target}/${CARGO_BUILD_TARGET:+$CARGO_BUILD_TARGET/}$profile"
 output="${RIME_MAC_OUTPUT_DIR:-$target}"
 mkdir -p "$output"
 stage=$(mktemp -d "$output/.Rime.XXXXXXXX")
