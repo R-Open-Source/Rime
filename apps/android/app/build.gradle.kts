@@ -14,7 +14,7 @@ android {
         versionCode = 8
         versionName = "0.2.0"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
-        ndk { abiFilters.add("arm64-v8a") }
+        ndk { abiFilters.add(System.getenv("RIME_ANDROID_TEST_ABI") ?: "arm64-v8a") }
     }
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
@@ -22,7 +22,7 @@ android {
     }
     kotlinOptions { jvmTarget = "17" }
     androidResources { ignoreAssetsPattern = "!.svn:!.git:.*:README.md:!*~" }
-    buildFeatures { compose = true }
+    buildFeatures { compose = true; buildConfig = true }
     sourceSets.getByName("androidTest").assets.srcDir("../../../tests/fixtures")
     flavorDimensions += "edition"
     productFlavors {

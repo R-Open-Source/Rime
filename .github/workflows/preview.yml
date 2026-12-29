@@ -127,13 +127,17 @@ jobs:
       tag: ${{ needs.plan.outputs.tag }}
       from_build: true
 
+  android:
+    needs: plan
+    uses: ./.github/workflows/android.yml
+
   services:
     needs: plan
     uses: ./.github/workflows/sync.yml
 
   publish:
     if: github.event_name == 'push' || inputs.publish
-    needs: [plan, package, installers, services]
+    needs: [plan, package, installers, services, android]
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     concurrency:

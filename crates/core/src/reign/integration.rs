@@ -430,6 +430,42 @@ fn sync_across_devices() -> anyhow::Result<()> {
     assert_eq!(header.codec, "identity");
     assert_eq!(bytes, &full[..BLOCK]);
     assert!(remote.raw("block.get", query).is_err());
+    if env::var("RIME_TEST_LIFECYCLE").as_deref() == Ok("1") {
+        let transition = |name: &str| -> anyhow::Result<()> {
+            let file = std::path::PathBuf::from(env::var("RIME_TEST_DIR")?).join(name);
+            fs::write(&file, [])?;
+            let start = std::time::Instant::now();
+            while file.try_exists()? {
+                anyhow::ensure!(
+                    start.elapsed().as_secs() < 80,
+                    "Service operation timed out"
+                );
+                std::thread::sleep(std::time::Duration::from_millis(80));
+            }
+            Ok(())
+        };
+        let before = remote.catalog(0)?;
+        transition("upgrade")?;
+        let after = remote.catalog(0)?;
+        assert_eq!(after.server, before.server);
+        assert_eq!(after.items.len(), before.items.len());
+        a.rename_book(id, "升级后保留的书名")?;
+        a.sync(&cfg)?;
+        transition("rollback")?;
+        b.sync(&mobile)?;
+        assert_eq!(b.book(id)?.title, "升级后保留的书名");
+        let bytes = other.raw(
+            "block.get",
+            serde_json::to_vec(&Block {
+                book: hash.clone(),
+                number: 0,
+            })?,
+        )?;
+        assert_eq!(rime_protocol::reign::unpack(&bytes)?.1, &full[..BLOCK]);
+        println!(
+            "Verified upgrade, new writes and rollback with current metadata and original bytes"
+        );
+    }
     // A refresh changes the token while retaining the space and the current Route connection.
     cfg.inner
         .credentials

@@ -46,6 +46,15 @@ class ReaderJourney {
         waitFor("把想读的书带进来")
         compose.onNodeWithText("末班渡船").assertDoesNotExist()
         capture("empty")
+        if (BuildConfig.FLAVOR == "online") {
+            exact("登录")
+            waitFor("账号入口")
+            exact("返回书架")
+        } else {
+            compose.onNodeWithText("登录").assertDoesNotExist()
+            compose.onNodeWithText("同步").assertDoesNotExist()
+        }
+        compose.onNodeWithText("更新").assertExists()
         val input = File(context.cacheDir, "末班渡船.txt")
         try {
             val assets = InstrumentationRegistry.getInstrumentation().context.assets

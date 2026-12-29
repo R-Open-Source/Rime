@@ -51,7 +51,9 @@ jobs:
           git -C "$sdk" archive HEAD | tar -x -C "$REIGN_SOURCE"
           cargo build --locked --manifest-path "$REIGN_SOURCE/Cargo.toml" -p reign -p reign-package -p reign-portal --bins
           cargo test --locked --lib --features online -p rime-core --no-run
-          RIME_TEST_SERVICE="$PWD/rime-server" python3 -B scripts/test-reign.py
+          export RIME_TEST_SERVICE="$PWD/rime-server"
+          python3 -B scripts/test-reign.py
+          RIME_TEST_TCP=1 python3 -B scripts/test-reign.py
       - uses: actions/upload-artifact@v4
         with:
           name: service-${{ matrix.platform }}

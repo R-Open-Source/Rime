@@ -5,6 +5,7 @@ import json
 import os
 from pathlib import Path
 import platform
+import re
 import secrets
 import subprocess
 import sys
@@ -52,6 +53,16 @@ def package(tmp):
     program = os.environ.get("RIME_TEST_SERVICE", TARGET / "debug/rime-server")
     subprocess.run([pack, "pack", "--key", key, "--dir", ROOT/"server", "--target",
                     name, "--binary", program, "--out", path], check=True)
+    # Same executable and data schema, different test-only deployment version.
+    # This exercises the actual stop, snapshot, switch and rollback machinery.
+    manifests = tmp / "candidate"
+    manifests.mkdir()
+    original = (ROOT / "server/service.toml").read_text()
+    candidate = re.sub(r'^release = "[^"]+"', 'release = "999.0.0"', original, flags=re.M)
+    (manifests / "service.toml").write_text(candidate)
+    (manifests / "clients.toml").write_bytes((ROOT / "server/clients.toml").read_bytes())
+    subprocess.run([pack, "pack", "--key", key, "--dir", manifests, "--target", name,
+                    "--binary", program, "--out", tmp / "candidate.reign"], check=True)
     key.unlink()
     return public, path.read_bytes()
 
@@ -85,13 +96,18 @@ def instance(tmp, publisher):
             time.sleep(0.1)
         else:
             raise TimeoutError("Reign readiness")
-        with running([BIN/"reign-portal", "--profile", profile], cwd=tmp, env=env) as adapter:
+        cmd = [BIN/"reign-portal", "--profile", profile]
+        if os.getenv("RIME_TEST_TCP") == "1":
+            cmd.append("--tcp")
+        with running(cmd, cwd=tmp, env=env) as adapter:
             admin = e2e.Browser(origin)
             for _ in range(100):
                 assert adapter.poll() is None
                 try:
                     discovery = admin.call("/.well-known/oauth-authorization-server")
                     assert discovery["issuer"] == origin and discovery["route_dial_address"] == env["REIGN_ROUTE_BIND"]
+                    if os.getenv("RIME_TEST_TCP") == "1":
+                        assert discovery["route_tcp_only"]
                     break
                 except ConnectionError:
                     time.sleep(0.1)
@@ -138,6 +154,10 @@ def check(tmp):
         env = dict(os.environ, RIME_TEST_PORTAL=admin.origin, RIME_TEST_DIR=str(tmp))
         cmd = ["cargo", "test", "--locked", "-p", "rime-core", "--lib", "--features", "online",
                "reign::integration::sync_across_devices", "--", "--ignored", "--nocapture"]
+        if (tmp / "candidate.reign").is_file():
+            env["RIME_TEST_LIFECYCLE"] = "1"
+        else:
+            env.pop("RIME_TEST_LIFECYCLE", None)
         with running(cmd, cwd=ROOT, env=env) as test:
             deadline = time.monotonic()+240
             count = 0
@@ -150,8 +170,27 @@ def check(tmp):
                     pending.unlink()
                     authorize({"admin":admin,"member":member}[who],url,code)
                     count += 1
+                upgrade = tmp / "upgrade"
+                rollback = tmp / "rollback"
+                if upgrade.exists():
+                    code = import_file(admin, csrf, (tmp / "candidate.reign").read_bytes())
+                    fields = e2e.Inputs(admin.call(f"{HOME}?preview={code}")).values
+                    admin.call(HOME+"/action", dict(fields, action="install"), 303)
+                    wait_for(admin, lambda page: "999.0.0" in page and "运行中" in page)
+                    upgrade.unlink()
+                if rollback.exists():
+                    fields = e2e.Inputs(admin.call(HOME)).values
+                    admin.call(HOME+"/action", dict(fields, action="rollback"), 303)
+                    wait_for(admin, lambda page: "运行中" in page and "回滚" in page)
+                    rollback.unlink()
                 time.sleep(0.05)
             assert test.returncode == 0 and count == 4, "Failed or incomplete Reign exercise"
+        page = wait_for(admin, lambda html: "运行中" in html)
+        admin.call(HOME+"/action", dict(e2e.Inputs(page).values,action="stop"),303)
+        page = wait_for(admin, lambda html: "已停用" in html)
+        admin.call(HOME+"/action", dict(e2e.Inputs(page).values,action="start"),303)
+        wait_for(admin, lambda html: "运行中" in html)
+        print("Verified disable and clean restart", flush=True)
 
 
 if __name__ == "__main__":
