@@ -23,18 +23,17 @@ import androidx.compose.ui.unit.dp
 import io.github.ayasukaran.rread.shared.domain.model.Book
 
 @Composable
-internal fun More(book: Book, hero: Boolean, modifier: Modifier, manage: (Book) -> Unit) {
-    val tint = if (hero) Color.White else LocalPalette.current.secondary
+internal fun More(book: Book, modifier: Modifier, manage: (Book) -> Unit) {
+    val tint = LocalPalette.current.secondary
     val spatial = SpatialWindow.current
     Box(
         modifier.size(if (spatial) 58.dp else 44.dp)
-            .testTag(if (hero) "resume-more" else "more-${book.id}")
+            .testTag("more-${book.id}")
             .semantics { contentDescription = "管理 ${book.title}" }
             .clip(CircleShape).readableTarget { manage(book) },
         contentAlignment = Alignment.Center
     ) {
         Canvas(Modifier.size(if (spatial) 44.dp else 32.dp)) {
-            if (hero) drawCircle(Color.Black.copy(alpha = .38f))
             for (i in -1..1) drawCircle(tint, size.width * .054f,
                 center = center + Offset(i * size.width * .193f, 0f))
         }

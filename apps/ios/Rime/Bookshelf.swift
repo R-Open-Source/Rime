@@ -61,15 +61,6 @@ struct Bookshelf: View {
                     welcome
                 } else if !store.books.isEmpty {
                     let shelf = store.shelf
-                    if store.filter != .trash, let active = shelf.first(where: \.started) ?? shelf.first {
-                        ZStack(alignment: .topTrailing) {
-                            Button { store.open(active) } label: { latest(active) }
-                                .accessibilityLabel("\(active.title)，\(active.status)，\(active.started ? "继续阅读" : "开始阅读")")
-                                .accessibilityIdentifier("resume")
-                                .contextMenu { actions(for: active) }
-                            options(active, hero: true).padding(6)
-                        }
-                    }
                     filters
                     if store.filter == .trash {
                         recycleList(shelf)
@@ -84,8 +75,10 @@ struct Bookshelf: View {
                                         Jacket(title: book.title, caption: "\(book.format.uppercased()) · \(status)",
                                                book: book, db: store.library)
                                     }
+                                    .accessibilityLabel("\(book.title)，\(book.status)，\(book.started ? "继续阅读" : "开始阅读")")
+                                    .accessibilityIdentifier("book-\(book.id)")
                                     .contextMenu { actions(for: book) }
-                                    options(book, hero: false)
+                                    options(book)
                                 }
                             }
                         }
@@ -146,19 +139,17 @@ struct Bookshelf: View {
             .accessibilityIdentifier("delete-book")
     }
 
-    private func options(_ book: Book, hero: Bool) -> some View {
+    private func options(_ book: Book) -> some View {
         Menu {
             actions(for: book)
         } label: {
             Image(systemName: "ellipsis").font(.body.bold())
-                .foregroundStyle(hero ? Color.white : Color.secondary)
-                .frame(width: 30, height: 30)
-                .background(hero ? Color.black.opacity(0.38) : Color.clear, in: Circle())
+                .foregroundStyle(Color.secondary)
                 .frame(width: 44, height: 44)
                 .contentShape(Rectangle())
         }
         .accessibilityLabel("管理 \(book.title)")
-        .accessibilityIdentifier(hero ? "resume-more" : "more-\(book.id)")
+        .accessibilityIdentifier("more-\(book.id)")
         .disabled(store.busy)
     }
 
@@ -213,32 +204,6 @@ struct Bookshelf: View {
         .padding(.top, wide ? 148 : 72)
     }
 
-    private func latest(_ book: Book) -> some View {
-        let number = Cover.number(book.title)
-        let base = Cover.backgrounds[number]
-        return ZStack(alignment: .leading) {
-            GeometryReader { bounds in
-                Cover.stock(number)
-                    .frame(width: bounds.size.width * 0.67, height: bounds.size.height)
-                    .clipped().frame(maxWidth: .infinity, alignment: .trailing)
-                LinearGradient(stops: [.init(color: base, location: 0.38),
-                                       .init(color: base.opacity(0), location: 0.94)],
-                               startPoint: .leading, endPoint: .trailing)
-            }
-            .allowsHitTesting(false)
-            VStack(alignment: .leading, spacing: 7) {
-                Text(book.started ? "上次阅读" : "最近添加").font(.caption)
-                Text(book.title).font(wide ? .largeTitle.bold() : .title2.bold()).lineLimit(1)
-                Text(book.status).font(.footnote).lineLimit(1)
-                Label(book.started ? "继续阅读" : "开始阅读", systemImage: "arrow.right")
-                    .font(.subheadline.bold()).padding(.top, 8)
-            }.padding(.horizontal, 20).foregroundStyle(.white)
-        }
-        .frame(height: wide ? 232 : 168).background(base).clipShape(RoundedRectangle(cornerRadius: 18))
-        // The scaled artwork can extend beyond the clip. Keep the banner's
-        // actual hit area out of the adjacent row of filters.
-        .contentShape(RoundedRectangle(cornerRadius: 18))
-    }
 }
 
 private struct Jacket: View {

@@ -26,11 +26,11 @@ final class ReaderUITests: XCTestCase {
         // Cold launches can spend time in the loading state. Select a branch
         // only after observing one of the two actual shelf actions.
         let shelfAction = app.buttons.matching(NSPredicate(
-            format: "identifier == %@ OR identifier == %@", "import-first", "resume"
+            format: "identifier == %@ OR identifier BEGINSWITH %@", "import-first", "book-"
         )).firstMatch
         waitForTapTarget(shelfAction, name: "书架", timeout: 60)
         if shelfAction.identifier == "import-first" {
-            XCTAssertFalse(app.buttons["resume"].exists)
+            XCTAssertFalse(app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "book-")).firstMatch.exists)
             #if RIME_OFFLINE
             XCTAssertFalse(app.buttons["connect"].exists)
             #else
@@ -42,7 +42,7 @@ final class ReaderUITests: XCTestCase {
             tap("about-done", in: app)
             waitForTapTarget(app.buttons["import-first"], name: "选择文件")
         } else {
-            XCTAssertEqual(shelfAction.identifier, "resume")
+            XCTAssertTrue(shelfAction.identifier.hasPrefix("book-"))
         }
         app.terminate()
         let docs = try [("风过芦原", "reeds"), ("山线来信", "mountain-line"), ("末班渡船", "last-ferry")].map { title, file in
@@ -63,9 +63,13 @@ final class ReaderUITests: XCTestCase {
         capture("contents")
         tap("chapter-1", in: app)
         tap("shelf", in: app)
-        XCTAssertTrue(app.buttons["resume"].waitForExistence(timeout: 8))
+        let current = bookButton("末班渡船", in: app)
+        waitForTapTarget(current, name: "末班渡船")
+        let bookID = current.identifier
+        let more = "more-" + String(bookID.dropFirst("book-".count))
+        XCTAssertFalse(app.buttons["resume"].exists)
         capture("shelf")
-        control("resume-more", in: app).tap()
+        control(more, in: app).tap()
         control("rename-book", label: "重命名", in: app).tap()
         tap("clear-title", in: app)
         let field = app.textFields["title-field"]
@@ -74,10 +78,10 @@ final class ReaderUITests: XCTestCase {
         field.typeText("Ferry")
         tap("save-title", in: app)
         let renamed = app.buttons.matching(NSPredicate(
-            format: "identifier == %@ AND label CONTAINS[c] %@", "resume", "Ferry"
+            format: "identifier == %@ AND label CONTAINS[c] %@", bookID, "Ferry"
         )).firstMatch
         XCTAssertTrue(renamed.waitForExistence(timeout: 8))
-        control("resume-more", in: app).tap()
+        control(more, in: app).tap()
         control("delete-book", label: "删除", in: app).tap()
         // The confirmation is a button on both devices. Avoid scanning
         // every descendant of the shelf while the alert is transitioning.
@@ -110,14 +114,16 @@ final class ReaderUITests: XCTestCase {
                        "Control did not become tappable: \(name)")
     }
 
-    private func openFromShelf(title: String, in app: XCUIApplication) {
-        let book = app.buttons.matching(NSPredicate(
-            format: "identifier == %@ AND label CONTAINS[c] %@", "resume", title
+    private func bookButton(_ title: String, in app: XCUIApplication) -> XCUIElement {
+        app.buttons.matching(NSPredicate(
+            format: "identifier BEGINSWITH %@ AND label CONTAINS[c] %@", "book-", title
         )).firstMatch
+    }
+
+    private func openFromShelf(title: String, in app: XCUIApplication) {
+        let book = bookButton(title, in: app)
         waitForTapTarget(book, name: title)
-        // Tap the visible reading action, away from the illustration and the
-        // management menu. The target scales with both phone and tablet cards.
-        book.coordinate(withNormalizedOffset: CGVector(dx: 0.09, dy: 0.73)).tap()
+        book.tap()
         XCTAssertTrue(app.buttons["shelf"].waitForExistence(timeout: 20),
                       "The reader did not open after selecting \(title)")
         waitForTapTarget(app.buttons["contents"], name: "目录")
