@@ -58,7 +58,9 @@ jobs:
         if: ${{ !cancelled() && steps.iphone.outcome == 'failure' }}
         with:
           name: iphone-checkpoint-${{ matrix.edition }}
-          path: ${{ runner.temp }}/iphone-checkpoint.txt
+          path: |
+            ${{ runner.temp }}/iphone-checkpoint.txt
+            ${{ runner.temp }}/iphone-stall.txt
           if-no-files-found: ignore
           retention-days: 2
       - name: Verify reading, restart and upgrade on iPad

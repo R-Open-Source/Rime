@@ -35,7 +35,22 @@ previous=$((current-1))
 (( previous > 0 ))
 # Keep CI logs small but retain the failed XCTest operation and control list.
 # Full xcresult bundles stay on the disposable runner.
+watcher=
+if [[ $(uname -m) == x86_64 && "${RUNNER_ENVIRONMENT:-}" == github-hosted ]]; then
+    python3 scripts/ios-stall.py "$sim" "$base" &
+    watcher=$!
+fi
+finish_watcher() {
+    if [[ -n "$watcher" ]]; then
+        kill "$watcher" 2>/dev/null || true
+        wait "$watcher" 2>/dev/null || true
+        watcher=
+    fi
+}
+trap 'finish_watcher; xcrun simctl shutdown "$sim" || true' EXIT
 if ! xcodebuild "${args[@]}" CURRENT_PROJECT_VERSION="$previous" -resultBundlePath "$base.xcresult" test >"$base-tests.log" 2>&1; then
+    finish_watcher
+    if [[ -s "$base-stall.txt" ]]; then cat "$base-stall.txt"; fi
     grep -E 'ReaderUITests\.swift:[0-9]+:|Rime controls|Rime slow UI query|error:|Failed to get matching snapshots' "$base-tests.log" | tail -25 || true
     tail -120 "$base-tests.log"
     if [[ -d "$base.xcresult" ]]; then
@@ -43,6 +58,7 @@ if ! xcodebuild "${args[@]}" CURRENT_PROJECT_VERSION="$previous" -resultBundlePa
     fi
     exit 1
 fi
+finish_watcher
 grep -E 'Test Case .*passed|TEST SUCCEEDED|Rime slow UI query' "$base-tests.log" || true
 xcrun xcresulttool export attachments --path "$base.xcresult" --output-path "$base-attachments"
 python3 scripts/ios-check.py screens "$base-attachments" "$RUNNER_TEMP/store-screens" "$model"
