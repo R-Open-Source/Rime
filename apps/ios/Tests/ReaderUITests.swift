@@ -23,17 +23,21 @@ final class ReaderUITests: XCTestCase {
         }
         app.launchArguments = ["-AppleLanguages", "(zh-Hans)", "-AppleLocale", "zh_CN"]
         app.launch()
-        let empty = app.buttons["import-first"]
-        if empty.waitForExistence(timeout: 5) {
+        // Cold launches can spend time in the loading state. Select a branch
+        // only after observing one of the two actual shelf actions.
+        let shelfAction = app.buttons.matching(NSPredicate(
+            format: "identifier == %@ OR identifier == %@", "import-first", "resume"
+        )).firstMatch
+        waitForTapTarget(shelfAction, name: "书架", timeout: 60)
+        if shelfAction.identifier == "import-first" {
             XCTAssertFalse(app.buttons["resume"].exists)
             tap("about", in: app)
             tap("about-done", in: app)
-            XCTAssertTrue(empty.waitForExistence(timeout: 5))
-            app.terminate()
+            waitForTapTarget(app.buttons["import-first"], name: "选择文件")
         } else {
-            XCTAssertTrue(app.buttons["resume"].waitForExistence(timeout: 5))
-            app.terminate()
+            XCTAssertEqual(shelfAction.identifier, "resume")
         }
+        app.terminate()
         let docs = try [("风过芦原", "reeds"), ("山线来信", "mountain-line"), ("末班渡船", "last-ferry")].map { title, file in
             let path = try XCTUnwrap(Bundle(for: ReaderUITests.self).url(forResource: file, withExtension: "txt"))
             return [title, try Data(contentsOf: path).base64EncodedString()]
@@ -88,14 +92,14 @@ final class ReaderUITests: XCTestCase {
         XCTAssertTrue(app.buttons["unmark"].waitForExistence(timeout: 8))
     }
 
-    private func waitForTapTarget(_ element: XCUIElement, name: String) {
+    private func waitForTapTarget(_ element: XCUIElement, name: String, timeout: TimeInterval = 25) {
         // The accessibility tree can contain the button before the new window
         // or menu transition has finished. Wait for a real hit target.
         let ready = XCTNSPredicateExpectation(predicate: NSPredicate { value, _ in
             guard let button = value as? XCUIElement else { return false }
             return button.exists && button.isEnabled && button.isHittable
         }, object: element)
-        XCTAssertEqual(XCTWaiter.wait(for: [ready], timeout: 25), .completed,
+        XCTAssertEqual(XCTWaiter.wait(for: [ready], timeout: timeout), .completed,
                        "Control did not become tappable: \(name)")
     }
 
