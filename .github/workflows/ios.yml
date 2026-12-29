@@ -51,7 +51,7 @@ jobs:
         if: ${{ !cancelled() && steps.iphone.outcome == 'failure' }}
         run: |
           if [[ -f "$RUNNER_TEMP/iphone-tests.log" ]]; then
-            grep -E 'ReaderUITests.swift:[0-9]+:|Rime controls|^ +t = |Test Case .*failed' "$RUNNER_TEMP/iphone-tests.log" \
+            grep -E 'ReaderUITests.swift:[0-9]+:|Rime controls|Rime slow UI query|^ +t = |Test Case .*failed' "$RUNNER_TEMP/iphone-tests.log" \
               | tail -80 > "$RUNNER_TEMP/iphone-checkpoint.txt" || true
           fi
       - uses: actions/upload-artifact@v4

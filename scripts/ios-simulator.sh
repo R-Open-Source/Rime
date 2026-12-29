@@ -36,14 +36,14 @@ previous=$((current-1))
 # Keep CI logs small but retain the failed XCTest operation and control list.
 # Full xcresult bundles stay on the disposable runner.
 if ! xcodebuild "${args[@]}" CURRENT_PROJECT_VERSION="$previous" -resultBundlePath "$base.xcresult" test >"$base-tests.log" 2>&1; then
-    grep -E 'ReaderUITests\.swift:[0-9]+:|Rime controls|error:|Failed to get matching snapshots' "$base-tests.log" | tail -25 || true
+    grep -E 'ReaderUITests\.swift:[0-9]+:|Rime controls|Rime slow UI query|error:|Failed to get matching snapshots' "$base-tests.log" | tail -25 || true
     tail -120 "$base-tests.log"
     if [[ -d "$base.xcresult" ]]; then
         xcrun xcresulttool get test-results summary --path "$base.xcresult" || true
     fi
     exit 1
 fi
-grep -E 'Test Case .*passed|TEST SUCCEEDED' "$base-tests.log" || true
+grep -E 'Test Case .*passed|TEST SUCCEEDED|Rime slow UI query' "$base-tests.log" || true
 xcrun xcresulttool export attachments --path "$base.xcresult" --output-path "$base-attachments"
 python3 scripts/ios-check.py screens "$base-attachments" "$RUNNER_TEMP/store-screens" "$model"
 

@@ -117,8 +117,19 @@ final class ReaderUITests: XCTestCase {
             guard let button = value as? XCUIElement else { return false }
             return button.exists && button.isEnabled && button.isHittable
         }, object: element)
-        XCTAssertEqual(XCTWaiter.wait(for: [ready], timeout: timeout), .completed,
-                       "Control did not become tappable: \(name)")
+        #if targetEnvironment(simulator) && arch(x86_64)
+        // A single AX snapshot on the Intel simulator can consume the
+        // 25-second polling budget. Leave time for a fresh, hittable snapshot.
+        let start = Date()
+        let result = XCTWaiter.wait(for: [ready], timeout: max(75, timeout))
+        let elapsed = Date().timeIntervalSince(start)
+        if elapsed >= 8 {
+            print("Rime slow UI query \(name) after \(Int(elapsed))s, completed \(result == .completed)")
+        }
+        #else
+        let result = XCTWaiter.wait(for: [ready], timeout: timeout)
+        #endif
+        XCTAssertEqual(result, .completed, "Control did not become tappable: \(name)")
     }
 
     private func bookButton(_ title: String, in app: XCUIApplication) -> XCUIElement {
