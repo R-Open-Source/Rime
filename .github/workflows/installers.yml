@@ -1,0 +1,63 @@
+name: Build desktop installers
+
+on:
+  workflow_call:
+    inputs:
+      tag:
+        required: true
+        type: string
+      from_build:
+        required: true
+        type: boolean
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Existing Preview tag to repackage without changing the release
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  installer:
+    name: Install and verify (${{ matrix.platform }})
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { platform: macos-aarch64, runner: macos-15-intel }
+          - { platform: macos-x86_64, runner: macos-15-intel }
+          - { platform: windows-x86_64, runner: windows-2025 }
+    env:
+      RIME_RELEASE_TAG: ${{ inputs.tag }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - if: runner.os == 'macOS'
+        run: python -m pip install --only-binary=:all: --require-hashes -r scripts/installer-requirements.txt
+      - if: inputs.from_build
+        uses: actions/download-artifact@v4
+        with:
+          name: rime-${{ matrix.platform }}
+          path: target/preview
+      - name: Verify the original ZIP on a manual rebuild
+        if: ${{ !inputs.from_build }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python scripts/installers.py ${{ matrix.platform }} --download-only
+      - name: Package and test the installer
+        run: python scripts/installers.py ${{ matrix.platform }} --test
+      - uses: actions/upload-artifact@v4
+        with:
+          name: rime-installer-${{ matrix.platform }}
+          path: target/installers/
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 3
