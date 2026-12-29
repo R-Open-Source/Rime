@@ -87,14 +87,14 @@ internal fun BookActions(book: Book, onDismiss: () -> Unit, dispatch: (Event) ->
                                 name = TextFieldValue(suggestion, TextRange(suggestion.length))
                             }.padding(vertical = 10.dp), size = 15, color = colors.accent, lines = 2)
                     }
-                    Label(if (valid) "书名会随书库同步，原文件名不变。" else "请输入 1 至 250 个字符。",
+                    Label(if (valid) "只修改书架上的书名，原文件名不变。" else "请输入 1 至 250 个字符。",
                         size = 14, color = colors.secondary, lines = 2)
                     ConfirmActions("保存", valid, onDismiss, ::save)
                 }
                 Step.Remove -> {
                     Label("移至最近删除？", size = 20, strong = true)
                     Label(book.title, size = 16, strong = true, lines = 3)
-                    Label("同步后，所有设备都会从书架移除这本书。可在「最近删除」中恢复书籍、进度和书签。源文件不受影响。",
+                    Label("可在「最近删除」中恢复书籍、进度和书签。源文件不受影响。",
                         size = 15, color = colors.secondary, lines = 8)
                     ConfirmActions("移至最近删除", true, onDismiss) { apply(Event.SetTrashed(book, true)) }
                 }

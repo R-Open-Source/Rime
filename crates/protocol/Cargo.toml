@@ -11,3 +11,10 @@ serde.workspace = true
 anyhow.workspace = true
 sha2.workspace = true
 zstd.workspace = true
+
+[features]
+online = ["dep:serde_json"]
+
+[dependencies.serde_json]
+workspace = true
+optional = true

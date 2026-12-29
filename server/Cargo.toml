@@ -12,9 +12,11 @@ serde.workspace = true
 serde_json.workspace = true
 sha2.workspace = true
 uuid.workspace = true
-rime-protocol.workspace = true
-axum = "0.8"
-tokio = { version = "1", features = ["full"] }
-subtle = "2"
-sqlx-core = { version = "0.8.6", features = ["_rt-tokio", "_tls-rustls-ring-webpki", "migrate"] }
-sqlx-postgres = { version = "0.8.6", features = ["json", "migrate"] }
+rime-protocol = { workspace = true, features = ["online"] }
+reign-service.workspace = true
+tokio = { workspace = true, features = ["rt-multi-thread"] }
+
+[dev-dependencies]
+reign-package = { git = "https://github.com/R-Open-Source/Reign.git", tag = "v0.4.0-pre.1" }
+tempfile = "3"
+toml = "1"

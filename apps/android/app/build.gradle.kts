@@ -11,10 +11,10 @@ android {
         applicationId = namespace
         minSdk = 28
         targetSdk = 35
-        versionCode = 7
-        versionName = "0.1.5"
+        versionCode = 8
+        versionName = "0.2.0"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
-        ndk { abiFilters.add("arm64-v8a") }
+        ndk { abiFilters.add(System.getenv("RIME_ANDROID_TEST_ABI") ?: "arm64-v8a") }
     }
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
@@ -22,13 +22,24 @@ android {
     }
     kotlinOptions { jvmTarget = "17" }
     androidResources { ignoreAssetsPattern = "!.svn:!.git:.*:README.md:!*~" }
-    buildFeatures { compose = true }
+    buildFeatures { compose = true; buildConfig = true }
     sourceSets.getByName("androidTest").assets.srcDir("../../../tests/fixtures")
+    flavorDimensions += "edition"
+    productFlavors {
+        create("online") { dimension = "edition" }
+        create("offline") { dimension = "edition" }
+    }
+    for (edition in listOf("online", "offline")) {
+        sourceSets.getByName(edition) {
+            java.srcDirs("../../generated/android/$edition/uniffi", "../../android-shared/$edition")
+            jniLibs.srcDir("../../generated/android/$edition/jniLibs")
+            assets.srcDir("../../generated/android/$edition/assets")
+        }
+    }
     sourceSets.getByName("test").java.srcDir("../../android-shared/test")
     sourceSets.getByName("main") {
-        java.srcDirs("../../generated/android/uniffi", "../../android-shared/src")
+        java.srcDir("../../android-shared/src")
         res.srcDir("../../android-shared/res")
-        jniLibs.srcDir("../../generated/android/jniLibs")
         assets.srcDirs("../../desktop/assets")
     }
 }

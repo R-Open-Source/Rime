@@ -246,6 +246,7 @@ impl Library {
         Ok(())
     }
 
+    #[cfg(any(feature = "online", test))]
     pub(super) fn merge_annotations(
         &mut self,
         id: &str,

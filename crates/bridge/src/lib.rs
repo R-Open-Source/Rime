@@ -1,6 +1,8 @@
 //! Swift/Kotlin entry point. Each call runs on a host worker with its own SQLite handle.
 //! Page payloads point to local files, so decoded image buffers stay on the host.
-use rime_core::{Layout, Library, Location, SyncConfig};
+use rime_core::{Layout, Library, Location};
+#[cfg(feature = "online")]
+mod reign;
 use std::path::PathBuf;
 
 uniffi::setup_scaffolding!();
@@ -104,20 +106,6 @@ impl MobileLibrary {
     pub fn toggle_bookmark(&self, id: String, part: u32, offset: u32, label: String) -> Result<()> {
         self.open()?
             .toggle_mark(&id, Location { part, offset }, &label)
-            .map_err(error)
-    }
-    pub fn sync_library(&self, server: String, token: String) -> Result<String> {
-        serde_json::to_string(
-            &self
-                .open()?
-                .sync(&SyncConfig { server, token })
-                .map_err(error)?,
-        )
-        .map_err(error)
-    }
-    pub fn send_reading(&self, server: String, token: String, id: String) -> Result<()> {
-        self.open()?
-            .send_reading(&SyncConfig { server, token }, &id)
             .map_err(error)
     }
     pub fn cover(&self, id: String) -> Result<Option<Vec<u8>>> {

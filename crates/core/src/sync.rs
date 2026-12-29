@@ -1,21 +1,17 @@
 //! Blocking sync engine. Hosts run this on a worker, using a separate SQLite connection.
+use crate::reign::{Remote, SyncConfig};
 use crate::{Book, FIELDS, Library, read_book, sha_file};
 use anyhow::{Context, Result, ensure};
+use rime_protocol::reign::{Block, Header, ShelfReply, pack, unpack};
 use rime_protocol::*;
 use rusqlite::{OptionalExtension, params};
-use serde::{Deserialize, Serialize};
+use serde::Serialize;
 use std::{
     fs::{self, File, OpenOptions},
     io::{Read, Seek, SeekFrom, Write},
-    time::Duration,
 };
 use uuid::Uuid;
 
-#[derive(Clone, Deserialize)]
-pub struct SyncConfig {
-    pub server: String,
-    pub token: String,
-}
 #[derive(Default, Debug, Serialize)]
 pub struct SyncReport {
     pub uploaded: u32,
@@ -26,52 +22,6 @@ pub struct SyncReport {
     pub sent_bytes: u64,
     pub received_bytes: u64,
 }
-struct Remote {
-    base: String,
-    auth: String,
-    agent: ureq::Agent,
-}
-impl Remote {
-    fn new(cfg: &SyncConfig) -> Result<Self> {
-        let url = url::Url::parse(&cfg.server)?;
-        ensure!(
-            url.scheme() == "https"
-                || (url.scheme() == "http"
-                    && matches!(url.host_str(), Some("localhost" | "127.0.0.1" | "[::1]"))),
-            "请使用 HTTPS 或本机回环地址"
-        );
-        ensure!(
-            url.username().is_empty()
-                && url.password().is_none()
-                && url.query().is_none()
-                && url.fragment().is_none(),
-            "同步地址不能包含凭证、参数或片段"
-        );
-        ensure!(
-            cfg.token.len() >= 32 && cfg.token.bytes().all(|b| b.is_ascii_graphic()),
-            "令牌格式无效"
-        );
-        let config = ureq::Agent::config_builder()
-            .timeout_global(Some(Duration::from_secs(60)))
-            .max_redirects(0)
-            .build();
-        Ok(Self {
-            base: format!("{}/v1/books", url.as_str().trim_end_matches('/')),
-            auth: format!("Bearer {}", cfg.token),
-            agent: config.into(),
-        })
-    }
-    fn catalog(&self, after: i64) -> Result<Catalog> {
-        let mut response = self
-            .agent
-            .get(format!("{}?after={after}", self.base))
-            .header("authorization", &self.auth)
-            .call()?;
-        ensure!(response.status().is_success(), "服务端未返回书架");
-        Ok(response.body_mut().read_json()?)
-    }
-}
-
 impl Library {
     fn setting(&self, key: &str) -> Result<Option<String>> {
         Ok(self
@@ -98,6 +48,10 @@ impl Library {
             binding == format!("{}#{}", remote.base, device.server),
             "服务器已改变"
         );
+        ensure!(
+            self.setting("reign_snapshot")?.as_deref() == Some(device.snapshot.as_str()),
+            "服务端已恢复备份，请先同步书架"
+        );
         self.flush_progress(&remote, &self.book(id)?)?;
         self.push_marks(&remote, id)?;
         ensure!(
@@ -106,6 +60,7 @@ impl Library {
         );
         Ok(())
     }
+    /// Skip fully acknowledged books. A large unchanged shelf needs no per-book requests.
     /// An offline reader can move a book to the trash straight after reading.
     /// Push outstanding records for those known originals, without registering
     /// a discarded import or sending its contents to the server.
@@ -113,7 +68,7 @@ impl Library {
         let mut query = self.db.prepare(&format!(
             "SELECT {FIELDS}, u.book IS NOT NULL AS known FROM books
              LEFT JOIN uploaded u ON u.book=books.id
-             WHERE NOT EXISTS(SELECT 1 FROM shelf WHERE book=books.id AND trashed)
+             WHERE (u.book IS NULL AND NOT EXISTS(SELECT 1 FROM shelf WHERE book=books.id AND trashed))
                 OR (u.book IS NOT NULL AND
                     (books.dirty OR EXISTS(SELECT 1 FROM marks WHERE book=books.id AND dirty)
                      OR EXISTS(SELECT 1 FROM annotations WHERE book=books.id AND dirty)
@@ -123,6 +78,107 @@ impl Library {
         Ok(query
             .query_map([], |row| Ok((read_book(row)?, row.get("known")?)))?
             .collect::<rusqlite::Result<_>>()?)
+    }
+
+    /// Reign revokes the old grants on restore. After a new login and sync
+    /// consent, reconcile the restored catalog before trusting any old cursor
+    /// or replaying an outbox. Do not hold a write transaction over the network.
+    fn reconcile_snapshot(&mut self, remote: &Remote, source: &Catalog) -> Result<bool> {
+        Uuid::parse_str(&source.snapshot)?;
+        match self.setting("reign_snapshot")? {
+            Some(id) if id == source.snapshot => return Ok(false),
+            None => {
+                self.db.execute(
+                    "INSERT INTO settings VALUES('reign_snapshot',?)",
+                    [&source.snapshot],
+                )?;
+                return Ok(false);
+            }
+            _ => {}
+        }
+        self.db.execute_batch("DROP TABLE IF EXISTS temp.restored;
+            CREATE TEMP TABLE restored(id TEXT PRIMARY KEY, ready INTEGER NOT NULL, trashed INTEGER NOT NULL,
+                title TEXT, title_version INTEGER NOT NULL, trash_version INTEGER NOT NULL, part INTEGER NOT NULL,
+                off INTEGER NOT NULL, revision INTEGER NOT NULL);")?;
+        let mut cursor = 0;
+        loop {
+            let page = remote.catalog(cursor)?;
+            ensure!(
+                page.server == source.server && page.snapshot == source.snapshot,
+                "同步时服务端已改变，请重试"
+            );
+            let tx = self.db.transaction()?;
+            for entry in &page.items {
+                ensure!(
+                    entry.meta.valid() && entry.cursor > cursor && entry.shelf.valid(),
+                    "恢复的远端书目无效"
+                );
+                ensure!(
+                    entry.head.position.part < entry.meta.parts
+                        && entry.head.position.offset <= 65536
+                        && entry.head.revision >= 0,
+                    "恢复的阅读进度无效"
+                );
+                tx.execute(
+                    "INSERT OR REPLACE INTO restored VALUES(?,?,?,?,?,?,?,?,?)",
+                    params![
+                        entry.meta.id,
+                        entry.ready,
+                        entry.shelf.trashed,
+                        entry.shelf.title,
+                        entry.shelf.title_version,
+                        entry.shelf.trash_version,
+                        entry.head.position.part,
+                        entry.head.position.offset,
+                        entry.head.revision
+                    ],
+                )?;
+                cursor = entry.cursor;
+            }
+            tx.commit()?;
+            if page.items.len() < PAGE_SIZE as usize {
+                break;
+            }
+        }
+        self.apply_snapshot(&source.snapshot)?;
+        Ok(true)
+    }
+
+    fn apply_snapshot(&mut self, snapshot: &str) -> Result<()> {
+        let tx = self.db.transaction()?;
+        // Acknowledged titles, trash and progress follow the restored backup.
+        // Retain actual local edits and resubmit live marks and annotations by
+        // immutable ID. Acknowledged, obsolete tombstones must not delete them.
+        tx.execute_batch("
+            DELETE FROM settings WHERE key IN ('shelf_cursor','cursor','annotations_ready');
+            DELETE FROM outbox;
+            DELETE FROM shelf_outbox;
+            DELETE FROM uploaded WHERE book NOT IN (SELECT id FROM restored WHERE ready OR trashed);
+            DELETE FROM shelf WHERE book NOT IN (SELECT id FROM books) AND book NOT IN (SELECT id FROM restored);
+            UPDATE shelf SET title=CASE WHEN title_dirty THEN shelf.title ELSE r.title END,
+                title_version=r.title_version, trash_version=r.trash_version,
+                trashed=CASE WHEN trash_dirty THEN shelf.trashed ELSE r.trashed END,
+                remote_meta=CASE WHEN r.trashed THEN remote_meta END
+                FROM restored AS r WHERE shelf.book=r.id;
+            UPDATE shelf SET title_version=0, trash_version=0, remote_meta=NULL,
+                title_dirty=title IS NOT NULL WHERE book NOT IN (SELECT id FROM restored);
+            DELETE FROM views WHERE book IN (SELECT id FROM restored) AND
+                book IN (SELECT id FROM books WHERE NOT dirty AND remote_part IS NULL);
+            UPDATE books SET part=r.part,off=r.off,revision=CASE WHEN r.revision>0 THEN r.revision-1 ELSE 0 END
+                FROM restored AS r WHERE books.id=r.id AND NOT dirty AND remote_part IS NULL;
+            UPDATE books SET revision=0, seq=seq+1, dirty=1,remote_part=NULL,remote_off=NULL
+                WHERE remote_part IS NOT NULL OR dirty OR (id NOT IN (SELECT id FROM restored) AND revision>0);
+            DELETE FROM marks WHERE deleted AND NOT dirty;
+            DELETE FROM annotations WHERE deleted AND NOT dirty;
+            UPDATE marks SET dirty=1 WHERE NOT deleted;
+            UPDATE annotations SET dirty=1 WHERE NOT deleted;
+            DROP TABLE temp.restored;")?;
+        tx.execute(
+            "INSERT OR REPLACE INTO settings VALUES('reign_snapshot',?)",
+            [snapshot],
+        )?;
+        tx.commit()?;
+        Ok(())
     }
 
     pub fn sync(&mut self, cfg: &SyncConfig) -> Result<SyncReport> {
@@ -155,13 +211,16 @@ impl Library {
         if let Some(old) = self.setting("binding")? {
             ensure!(
                 old == binding,
-                "这个书库已关联其他服务器，请使用独立数据目录"
+                "这个书库已关联其他账号或服务，请先切换回原账号，未上传本地书籍"
             );
         } else {
             self.db.execute(
                 "INSERT INTO settings(key,val) VALUES('binding',?)",
                 [&binding],
             )?;
+        }
+        if self.reconcile_snapshot(&remote, &first)? {
+            cursor = 0;
         }
         let pending = self.pending_shelf()?;
         ensure!(
@@ -186,13 +245,7 @@ impl Library {
                     )?,
                 };
                 ensure!(meta.valid(), "文件信息不符合传输约定");
-                let up: Upload = remote
-                    .agent
-                    .post(&remote.base)
-                    .header("authorization", &remote.auth)
-                    .send_json(&meta)?
-                    .body_mut()
-                    .read_json()?;
+                let up: Upload = remote.request("book.begin", &meta)?;
                 if up.ready {
                     self.record_uploaded(&b.id)?;
                 } else {
@@ -212,7 +265,10 @@ impl Library {
         }
         loop {
             let page = remote.catalog(cursor)?;
-            ensure!(page.server == first.server, "服务端身份已改变");
+            ensure!(
+                page.server == first.server && page.snapshot == first.snapshot,
+                "服务端身份或备份已改变"
+            );
             for entry in &page.items {
                 ensure!(
                     entry.meta.valid() && entry.cursor > cursor,
@@ -268,23 +324,16 @@ impl Library {
         let mut needs_followup = false;
         for (id, desired) in pending {
             let edit = self.freeze_shelf(&id, &desired)?;
-            let mut response = remote
-                .agent
-                .put(format!("{}/{id}/shelf", remote.base))
-                .header("authorization", &remote.auth)
-                .config()
-                .http_status_as_error(false)
-                .build()
-                .send_json(&edit)?;
-            let status = response.status().as_u16();
-            ensure!(matches!(status, 200 | 409), "书架修改未被接受 ({status})");
-            let current: ShelfState = response.body_mut().read_json()?;
+            let ShelfReply {
+                shelf: current,
+                conflict,
+            } = remote.change("shelf.edit", &id, &edit)?;
             // On success, replay a newer local change against the acknowledged
             // version. A conflicting edit from a different client still wins.
-            let sent = if status == 409 { &desired } else { &edit };
+            let sent = if conflict { &desired } else { &edit };
             self.merge_shelf(&id, &current, None, Some(sent))?;
-            needs_followup |= status == 200 && desired != edit;
-            report.shelf_conflicts += u32::from(status == 409);
+            needs_followup |= !conflict && desired != edit;
+            report.shelf_conflicts += u32::from(conflict);
         }
         Ok(needs_followup)
     }
@@ -317,15 +366,18 @@ impl Library {
             let mut raw = vec![0u8; len];
             src.read_exact(&mut raw)?;
             let (codec, wire) = encode(&raw, m.format == "txt")?;
-            let up: Upload = r
-                .agent
-                .put(format!("{}/{}/blocks/{n}", r.base, m.id))
-                .header("authorization", &r.auth)
-                .header("x-codec", codec)
-                .header("x-sha256", digest(&raw))
-                .send(&wire)?
-                .body_mut()
-                .read_json()?;
+            let message = pack(
+                &Header {
+                    block: Block {
+                        book: m.id.clone(),
+                        number: n,
+                    },
+                    codec: codec.to_owned(),
+                    sha256: digest(&raw),
+                },
+                &wire,
+            )?;
+            let up: Upload = serde_json::from_slice(&r.raw("block.put", message)?)?;
             report.sent_bytes += wire.len() as u64;
             if up.ready && up.offset == m.bytes {
                 break;
@@ -352,23 +404,14 @@ impl Library {
         f.set_len(offset)?;
         f.seek(SeekFrom::Start(offset))?;
         while let Some(len) = m.block_len(n) {
-            let mut res = r
-                .agent
-                .get(format!("{}/{}/blocks/{n}", r.base, m.id))
-                .header("authorization", &r.auth)
-                .call()?;
-            let wire = res
-                .body_mut()
-                .with_config()
-                .limit(BLOCK as u64)
-                .read_to_vec()?;
-            let field = |key: &str| {
-                res.headers()
-                    .get(key)
-                    .and_then(|s| s.to_str().ok())
-                    .context("缺少数据块头")
+            let block = Block {
+                book: m.id.clone(),
+                number: n,
             };
-            let raw = decode(field("x-codec")?, &wire, len, field("x-sha256")?)?;
+            let packet = r.raw("block.get", serde_json::to_vec(&block)?)?;
+            let (header, wire) = unpack(&packet)?;
+            ensure!(header.block == block, "分块与请求不符");
+            let raw = decode(&header.codec, wire, len, &header.sha256)?;
             report.received_bytes += wire.len() as u64;
             f.write_all(&raw)?;
             f.sync_data()?;
@@ -410,20 +453,7 @@ impl Library {
             p
         };
         tx.commit()?;
-        let mut res = r
-            .agent
-            .put(format!("{}/{id}/progress", r.base))
-            .header("authorization", &r.auth)
-            .config()
-            .http_status_as_error(false)
-            .build()
-            .send_json(&p)?;
-        ensure!(
-            matches!(res.status().as_u16(), 200 | 409),
-            "服务端拒绝进度更新 ({})",
-            res.status()
-        );
-        let reply: Reply = res.body_mut().read_json()?;
+        let reply: Reply = r.change("progress.put", id, &p)?;
         self.validate(id, reply.head.position)?;
         let tx = self.db.transaction()?;
         let remote = reply.conflict.then_some(reply.head.position);
@@ -458,17 +488,14 @@ impl Library {
                 })
             })?
             .collect::<rusqlite::Result<Vec<_>>>()?;
-        for m in edits {
-            let res = r
-                .agent
-                .put(format!("{}/{id}/marks", r.base))
-                .header("authorization", &r.auth)
-                .send_json(&m)?;
-            ensure!(res.status().as_u16() == 204, "书签提交失败");
-            self.db.execute(
-                "UPDATE marks SET dirty=0 WHERE id=? AND deleted=?",
-                params![m.id, m.deleted],
-            )?;
+        for batch in edits.chunks(PAGE_SIZE as usize) {
+            r.change::<()>("marks.put", id, batch)?;
+            for m in batch {
+                self.db.execute(
+                    "UPDATE marks SET dirty=0 WHERE id=? AND deleted=?",
+                    params![m.id, m.deleted],
+                )?;
+            }
         }
         Ok(())
     }
@@ -492,12 +519,7 @@ impl Library {
             if edits.is_empty() {
                 break;
             }
-            let response = r
-                .agent
-                .put(format!("{}/{id}/annotations", r.base))
-                .header("authorization", &r.auth)
-                .send_json(&edits)?;
-            ensure!(response.status().as_u16() == 204, "批注提交失败");
+            r.change::<()>("notes.put", id, &edits)?;
             let tx = self.db.transaction()?;
             for a in edits {
                 // A local delete during this request still needs to be sent.
@@ -514,13 +536,7 @@ impl Library {
     fn pull_annotations(&mut self, r: &Remote, meta: &Meta) -> Result<()> {
         let mut after = String::new();
         loop {
-            let batch: Vec<Annotation> = r
-                .agent
-                .get(format!("{}/{}/annotations?after={after}", r.base, meta.id))
-                .header("authorization", &r.auth)
-                .call()?
-                .body_mut()
-                .read_json()?;
+            let batch: Vec<Annotation> = r.change("notes.list", &meta.id, &after)?;
             ensure!(batch.len() <= PAGE_SIZE as usize, "批注分页过大");
             for a in &batch {
                 ensure!(
@@ -539,13 +555,24 @@ impl Library {
     }
     fn pull_state(&mut self, r: &Remote, item: &Item) -> Result<()> {
         let id = &item.meta.id;
-        let marks: Vec<Mark> = r
-            .agent
-            .get(format!("{}/{id}/marks", r.base))
-            .header("authorization", &r.auth)
-            .call()?
-            .body_mut()
-            .read_json()?;
+        let mut after = String::new();
+        let mut marks = Vec::<Mark>::new();
+        loop {
+            let batch: Vec<Mark> = r.change("marks.list", id, &after)?;
+            ensure!(batch.len() <= PAGE_SIZE as usize, "书签分页过大");
+            for mark in &batch {
+                ensure!(
+                    mark.id > after && Uuid::parse_str(&mark.id).is_ok() && mark.label.len() <= 512,
+                    "书签信息无效"
+                );
+                after.clone_from(&mark.id);
+            }
+            let last = batch.len() < PAGE_SIZE as usize;
+            marks.extend(batch);
+            if last {
+                break;
+            }
+        }
         let head = &item.head;
         self.validate(id, head.position)?;
         for mark in &marks {

@@ -26,12 +26,18 @@ final class BookStore: ObservableObject {
     @Published var syncing = false
     @Published var notice = ""
     @Published var recentlyRemoved: Book?
-    @Published private(set) var pendingServer: String?
+    #if !RIME_OFFLINE
+    @Published var accountSheet = false
     @Published private(set) var connected = false
-    private var pending: Server?
-    private var server: Server?
+    @Published private(set) var remembered = false
+    @Published private(set) var savingAccount = false
+    @Published private(set) var account: ReignAccount?
+    @Published private(set) var pending: ReignLogin?
+    @Published var loginError = ""
+    private var attempt = UUID()
     private var deferred: Task<Void, Never>?
     private var queued = false
+    #endif
     private var resized = false
     private var layout = Layout(columns: 36, rows: 16)
     var shelf: [Book] { books.filter(filter.includes) }
@@ -47,6 +53,9 @@ final class BookStore: ObservableObject {
         }
         #endif
         home()
+        #if !RIME_OFFLINE
+        restoreLogin()
+        #endif
     }
 
     private func work<T: Sendable>(_ job: @escaping @Sendable (MobileLibrary) throws -> T,
@@ -105,43 +114,114 @@ final class BookStore: ObservableObject {
         schedule()
     }
 
-    func choose(_ url: URL, config: Bool) {
-        if config {
-            work({ _ in
-                let scoped = url.startAccessingSecurityScopedResource()
-                defer { if scoped { url.stopAccessingSecurityScopedResource() } }
-                return try Server.read(from: url)
-            }) { server in
-                self.pending = server
-                self.pendingServer = server.server
+    func choose(_ url: URL) {
+        work({ db in
+            let scoped = url.startAccessingSecurityScopedResource()
+            defer { if scoped { url.stopAccessingSecurityScopedResource() } }
+            try db.importDocument(url)
+            return try db.books()
+        }, apply: imported)
+    }
+
+    #if !RIME_OFFLINE
+    func login(_ issuer: String) {
+        guard pending == nil && account == nil else { return }
+        loginError = ""
+        let ticket = UUID()
+        attempt = ticket
+        Task {
+            do {
+                let auth = try await Task.detached {
+                    try ReignLogin(issuer: issuer, platform: "ios")
+                }.value
+                guard ticket == attempt else { auth.cancel(); return }
+                pending = auth
+                guard let url = URL(string: auth.url()), await UIApplication.shared.open(url) else {
+                    auth.cancel()
+                    if ticket == attempt { loginError = "系统浏览器无法打开授权页"; pending = nil }
+                    return
+                }
+                let session = try await Task.detached { try auth.finish() }.value
+                guard ticket == attempt else {
+                    Task.detached { try? session.logout() }
+                    return
+                }
+                account = session
+            } catch {
+                if ticket == attempt { loginError = error.localizedDescription }
             }
-        } else {
-            work({ db in
-                let scoped = url.startAccessingSecurityScopedResource()
-                defer { if scoped { url.stopAccessingSecurityScopedResource() } }
-                try db.importDocument(url)
-                return try db.books()
-            }, apply: imported)
+            if ticket == attempt { pending = nil }
         }
     }
 
-    func confirm(_ send: Bool) {
-        if send, let next = pending {
-            server = next
-            connected = true
-            sync()
-        }
+    func cancelLogin() {
+        attempt = UUID()
+        pending?.cancel()
         pending = nil
-        pendingServer = nil
+        loginError = ""
     }
 
-    func disconnect() {
-        guard !syncing else { return }
-        deferred?.cancel()
-        server = nil
-        connected = false
-        notice = ""
+    private func restoreLogin() {
+        savingAccount = true
+        let db = library
+        Task {
+            do {
+                let restored = try await Task.detached {
+                    try restoreAccount(library: db, platform: "ios", vault: DeviceVault())
+                }.value
+                if let restored {
+                    account = restored.account
+                    remembered = true
+                    connected = restored.enabled
+                }
+            } catch { notice = error.localizedDescription }
+            savingAccount = false
+            if connected { schedule() }
+        }
     }
+
+    func preferences(remember: Bool, enable: Bool) {
+        guard !savingAccount, !syncing, let account else { return }
+        let db = library
+        savingAccount = true
+        loginError = ""
+        deferred?.cancel()
+        queued = false
+        Task {
+            do {
+                try await Task.detached {
+                    if remember { try account.remember(library: db, vault: DeviceVault(), enabled: enable) }
+                    else { try account.forget() }
+                }.value
+                let start = !connected && enable
+                remembered = remember
+                connected = enable
+                if start { accountSheet = false }
+            } catch {
+                loginError = error.localizedDescription
+                if !accountSheet { notice = loginError }
+            }
+            savingAccount = false
+            if connected && !accountSheet { schedule() }
+        }
+    }
+
+    func logout() {
+        guard !syncing, !savingAccount, let old = account else { return }
+        deferred?.cancel()
+        queued = false
+        connected = false
+        remembered = false
+        account = nil
+        accountSheet = false
+        Task {
+            do {
+                try await Task.detached { try old.logout() }.value
+                notice = "已退出 Reign，本机书库已保留"
+            } catch { notice = error.localizedDescription }
+        }
+    }
+    #endif
 
     func rename(_ book: Book, to title: String) {
         work({ db in
@@ -213,8 +293,11 @@ final class BookStore: ObservableObject {
         }
     }
 
+    #if RIME_OFFLINE
+    private func schedule() {}
+    #else
     private func schedule() {
-        guard server != nil else { return }
+        guard connected else { return }
         deferred?.cancel()
         deferred = Task {
             if reading != nil { try? await Task.sleep(for: .milliseconds(1400)) }
@@ -224,7 +307,7 @@ final class BookStore: ObservableObject {
     }
 
     func sync() {
-        guard let server else { return }
+        guard connected, !savingAccount, let account else { return }
         if syncing { queued = true; return }
         syncing = true
         let db = library
@@ -234,9 +317,9 @@ final class BookStore: ObservableObject {
                 let (newBooks, message) = try await Task.detached(priority: .utility) {
                     var status = ""
                     if let id {
-                        try db.sendReading(server: server.server, token: server.token, id: id)
+                        try account.sendReading(library: db, id: id)
                     } else {
-                        status = try db.transfer(to: server).summary
+                        status = try db.transfer(to: account).summary
                     }
                     return (try db.books(), status)
                 }.value
@@ -259,4 +342,5 @@ final class BookStore: ObservableObject {
             if queued { queued = false; sync() }
         }
     }
+    #endif
 }

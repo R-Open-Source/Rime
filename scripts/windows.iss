@@ -5,6 +5,8 @@
 AppId=R-Open-Source.Rime
 AppName=Rime
 AppVersion={#Version}
+AppVerName=Rime {#GetEnv("RIME_FLAVOR")} {#Version}
+UninstallDisplayName=Rime {#GetEnv("RIME_FLAVOR")}
 AppPublisher=R Open Source
 AppPublisherURL=https://github.com/R-Open-Source/Rime
 AppUpdatesURL=https://github.com/R-Open-Source/Rime/releases

@@ -1,4 +1,40 @@
 import Foundation
+#if !RIME_OFFLINE
+import Security
+
+final class DeviceVault: AccountVault {
+    private func query(_ id: String) -> [String: Any] {
+        [kSecClass as String: kSecClassGenericPassword,
+         kSecAttrService as String: "io.github.ayasukaran.rread.reign",
+         kSecAttrAccount as String: id,
+         kSecAttrSynchronizable as String: false]
+    }
+
+    func load(key: String) -> Data? {
+        var parameters = query(key)
+        parameters[kSecReturnData as String] = true
+        parameters[kSecMatchLimit as String] = kSecMatchLimitOne
+        var data: CFTypeRef?
+        guard SecItemCopyMatching(parameters as CFDictionary, &data) == errSecSuccess else { return nil }
+        return data as? Data
+    }
+
+    func save(key: String, data: Data) -> Bool {
+        var parameters = query(key)
+        let values: [String: Any] = [kSecValueData as String: data,
+            kSecAttrAccessible as String: kSecAttrAccessibleWhenUnlockedThisDeviceOnly]
+        let status = SecItemUpdate(parameters as CFDictionary, values as CFDictionary)
+        guard status == errSecItemNotFound else { return status == errSecSuccess }
+        parameters.merge(values) { _, next in next }
+        return SecItemAdd(parameters as CFDictionary, nil) == errSecSuccess
+    }
+
+    func erase(key: String) -> Bool {
+        let status = SecItemDelete(query(key) as CFDictionary)
+        return status == errSecSuccess || status == errSecItemNotFound
+    }
+}
+#endif
 
 struct Anchor: Codable, Sendable, Hashable {
     let part: UInt32
@@ -91,39 +127,16 @@ struct Layout: Hashable, Sendable {
     let rows: UInt32
 }
 
-struct Server: Decodable, Sendable {
-    let server: String
-    let token: String
-
-    static func read(from url: URL) throws -> Server {
-        let stream = try FileHandle(forReadingFrom: url)
-        defer { try? stream.close() }
-        let data = try stream.read(upToCount: 16385) ?? Data()
-        guard data.count <= 16384,
-              let connection = try? JSONDecoder().decode(Server.self, from: data),
-              connection.server.count <= 260,
-              connection.token.utf8.count >= 32, connection.token.utf8.allSatisfy({ 33...126 ~= $0 }),
-              let address = URLComponents(string: connection.server),
-              let host = address.host, !host.isEmpty, address.user == nil, address.password == nil,
-              address.fragment == nil, address.query == nil,
-              address.scheme == "https" ||
-                (address.scheme == "http" && ["localhost", "127.0.0.1", "[::1]"].contains(host))
-        else { throw InputError.invalidServer }
-        return connection
-    }
-}
-
 enum InputError: LocalizedError {
-    case invalidServer
     case notEnoughSpace
     var errorDescription: String? {
         switch self {
-        case .invalidServer: return "请选择包含 HTTPS 服务地址 server 和有效 token 的 JSON。"
         case .notEnoughSpace: return "本机空间不足，无法保存这份文件。请腾出空间后重试。"
         }
     }
 }
 
+#if !RIME_OFFLINE
 struct Transfer: Decodable, Sendable {
     let uploaded: Int
     let downloaded: Int
@@ -135,6 +148,8 @@ struct Transfer: Decodable, Sendable {
         return "已同步 · 上传 \(uploaded) 本，下载 \(downloaded) 本"
     }
 }
+
+#endif
 
 extension MobileLibrary {
     private func decode<T: Decodable>(_ type: T.Type, _ string: String) throws -> T {
@@ -166,7 +181,9 @@ extension MobileLibrary {
         return try Reading(book: book, page: current, marks: marks(book),
                            chapters: decode([Chapter].self, contents(id: book.id)))
     }
-    func transfer(to connection: Server) throws -> Transfer {
-        try decode(Transfer.self, syncLibrary(server: connection.server, token: connection.token))
+    #if !RIME_OFFLINE
+    func transfer(to account: ReignAccount) throws -> Transfer {
+        try decode(Transfer.self, account.syncLibrary(library: self))
     }
+    #endif
 }

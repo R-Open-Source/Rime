@@ -34,7 +34,6 @@ pub(super) fn check(cx: &mut HeadlessAppContext, tmp: &Path, dest: Option<&Path>
     let window = cx.open_window(size(px(720.), px(760.)), |w, app| {
         app.new(|cx| {
             let mut r = Reader::new(w, cx, root, Vec::new());
-            r.sync.config = None;
             r.appearance.font = 15;
             r.appearance.spacing = 1.5;
             r.appearance.night = true;
@@ -478,7 +477,6 @@ pub(super) fn narrow(cx: &mut HeadlessAppContext, tmp: &Path, dest: Option<&Path
     let window = cx.open_window(size(px(320.), px(360.)), |w, app| {
         app.new(|cx| {
             let mut r = Reader::new(w, cx, root, Vec::new());
-            r.sync.config = None;
             r.appearance.font = 15;
             r
         })

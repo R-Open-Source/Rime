@@ -11,7 +11,8 @@ import sys
 import tomllib
 import zipfile
 
-from installers import INSTALLERS
+from installers import EDITIONS, PLATFORMS, archive_name, installer_name
+from licenses import notices
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -23,14 +24,24 @@ TARGETS = {
     "linux-x86_64": "Linux · x64",
     "linux-aarch64": "Linux · ARM64",
 }
-APKS = {
-    "Rime-Android-arm64.apk": ("Android", "io.github.ayasukaran.rread"),
-    "Rime-PICO-Space-Pro-arm64.apk": ("PICO Space Pro", "io.github.ayasukaran.rread.psp"),
+MOBILE = {
+    "Android": ("Android", "io.github.ayasukaran.rread"),
+    "PICO-Space-Pro": ("PICO Space Pro", "io.github.ayasukaran.rread.psp"),
 }
+APKS = {f"Rime-{'Offline-' if edition == 'offline' else ''}{platform}-arm64.apk": (label, package, edition)
+        for edition in EDITIONS for platform, (label, package) in MOBILE.items()}
+SERVICE_VERSION = tomllib.loads((ROOT / "server/service.toml").read_text())["release"]
+SERVICES = {
+    f"rime-server-{SERVICE_VERSION}-{platform}.reign": platform
+    for platform in ("linux-amd64", "linux-arm64", "macos-arm64")
+}
+PUBLISHER = "publisher.pub"
+SERVICE_FILES = set(SERVICES) | {PUBLISHER}
 # Public certificate fingerprint of the existing Preview builds.
 PREVIEW_CERT = "ffa573bb76b5d290e917385e8d0e06f342371598fea3883f8d6600fd0651a92b"
-ARCHIVES = {f"{app}-{t}.zip" for t in TARGETS for app in ("Rime", "rime-server")}
-PACKAGES = ARCHIVES | set(INSTALLERS.values())
+ARCHIVES = {archive_name(t, edition): (t, edition) for t in TARGETS for edition in EDITIONS}
+INSTALLERS = {(t, edition): installer_name(t, edition) for t in PLATFORMS for edition in EDITIONS}
+PACKAGES = set(ARCHIVES) | set(INSTALLERS.values())
 SUMS = "SHA256SUMS"
 
 
@@ -80,11 +91,10 @@ def validate_archives(directory, tag):
     for name in sorted(ARCHIVES):
         file = directory / name
         require(file.is_file() and not file.is_symlink(), f"Invalid archive {name}")
+        platform, edition = ARCHIVES[name]
         ext = ".exe" if "windows-" in name else ""
         expected = {"LICENSE"}
-        if name.startswith("rime-server-"):
-            expected.update(["rime-server" + ext, "README.md", "docs/sync.md"])
-        elif "macos-" in name:
+        if "macos-" in name:
             expected.update("Rime.app/Contents/" + f for f in (
                 "Info.plist", "MacOS/Rime", "Resources/Rime.icns", "_CodeSignature/CodeResources",
             ))
@@ -100,15 +110,17 @@ def validate_archives(directory, tag):
                 require(archive.comment == f"Rime {tag} {name}".encode(), f"Wrong update tag for {name}")
             require(sorted(archive.namelist()) == sorted(expected), f"Unexpected files in {name}")
             require(archive.testzip() is None and all(f.file_size for f in archive.infolist()), f"Damaged {name}")
-            if name.startswith("Rime-macos-"):
+            require(archive.read("LICENSE").replace(b"\r\n", b"\n") ==
+                    notices(edition).replace(b"\r\n", b"\n"), f"Missing {edition} notices in {name}")
+            if "macos-" in name:
                 info = plistlib.loads(archive.read("Rime.app/Contents/Info.plist"))
                 require(info["CFBundleShortVersionString"] == VERSION and "SUFeedURL" not in info
-                        and info["RimeReleaseTag"] == tag,
+                        and info["RimeReleaseTag"] == tag and info["RimeEdition"] == edition,
                         f"Wrong version or an update feed in {name}")
 
 
 def validate_apk(file, tag):
-    _, package = APKS[file.name]
+    _, package, edition = APKS[file.name]
     sdk = Path(os.environ["ANDROID_HOME"]) / "build-tools"
     tools = max(p for p in sdk.iterdir() if re.fullmatch(r"\d+\.\d+\.\d+", p.name))
     cert = subprocess.check_output([tools / "apksigner", "verify", "--print-certs", file], text=True)
@@ -124,34 +136,60 @@ def validate_apk(file, tag):
             f"Wrong package, version, ABI or build type for {file.name}")
     with zipfile.ZipFile(file) as apk:
         so = apk.read("lib/arm64-v8a/librime_bridge.so")
+        require((b"rime:read" in so) == (edition == "online") and file.name.encode() in so,
+                f"Wrong edition or update target for {file.name}")
+        require(apk.read("assets/Licenses.txt") == notices(edition), "Incorrect APK license bundle")
         require(tag.encode() in so and b"/R-Open-Source/Rime/releases" in so,
                 f"Missing GitHub update channel or wrong tag for {file.name}")
 
 
-def release_notes(repo, tag, mobile):
+def validate_services(directory):
+    require((directory / PUBLISHER).read_bytes() == (ROOT / "server" / PUBLISHER).read_bytes(),
+            "Wrong Reign publisher key")
+    for name, platform in SERVICES.items():
+        subprocess.run(["cargo", "run", "--locked", "--quiet", "-p", "rime-server",
+                        "--example", "verify-package", "--", platform, directory / name], check=True)
+
+
+def release_notes(repo, tag, mobile, services=False):
     base = f"https://github.com/{repo}"
     path = ROOT / "docs" / "releases" / f"{tag}.md"
-    intro = path.read_text().strip() if path.is_file() else "Rime 桌面阅读器与自托管同步服务预览版。"
+    intro = path.read_text().strip() if path.is_file() else ""
 
-    def link(name):
-        return f"[{name}]({base}/releases/download/{tag}/{name})"
+    def link(name, label=None):
+        return f"[{label or name}]({base}/releases/download/{tag}/{name})"
 
-    lines = ["## 安装阅读器", ""]
-    for platform, name in INSTALLERS.items():
-        lines.append(f"- **{TARGETS[platform]}**　{link(name)}")
-    lines += ["", "Mac 打开 DMG 后将 Rime 拖到「应用程序」。Windows 运行 Setup 安装到当前用户目录。",
-              "已安装同版本的用户无需重装。应用内更新仍使用 ZIP。", "", intro, "",
-              "## 其他下载", "", "本地阅读只需阅读器。跨设备同步时，再为自己的服务器选择对应的服务端。",
-              "", "| 系统 | 阅读器与便携包 | 自托管服务端 |", "| --- | --- | --- |"]
-    for platform, title in TARGETS.items():
-        lines.append(f"| {title} | {link(f'Rime-{platform}.zip')} | {link(f'rime-server-{platform}.zip')} |")
+    lines = ["## 下载阅读器", "",
+             "**Offline** 只在本机读书，保留软件更新。**Online** 也可以直接离线阅读，登录 Reign 和开启书库同步由你选择。",
+             "", "| 平台 | Offline | Online |", "| --- | --- | --- |"]
+    for target, title in TARGETS.items():
+        cells = []
+        for edition in ("offline", "online"):
+            packed = link(archive_name(target, edition), "ZIP")
+            if (target, edition) in INSTALLERS:
+                kind = "DMG" if target.startswith("macos-") else "Setup.exe"
+                packed = link(INSTALLERS[target, edition], kind) + " · " + packed
+            cells.append(packed)
+        lines.append(f"| {title} | {cells[0]} | {cells[1]} |")
     if mobile:
-        for name, (label, _) in APKS.items():
-            lines.append(f"| {label} · ARM64 | {link(name)} | — |")
-    lines += ["", f"用 {link(SUMS)} 核对下载文件。iPhone 和 iPad 提供 [Xcode 工程和构建说明]({base}/blob/{tag}/docs/clients.md)。",
-              "", "本次为 Preview。macOS 包采用临时签名，未经 Apple 公证，未接入正式更新源。Windows 包未进行代码签名。"]
+        for platform, (label, _) in MOBILE.items():
+            part = f"{platform}-arm64.apk"
+            lines.append(f"| {label} · ARM64 | {link('Rime-Offline-' + part,'APK')} | {link('Rime-' + part,'APK')} |")
+    lines += ["", "Mac 打开 DMG，把 Rime 拖入「应用程序」。Windows 运行 Setup 安装到当前用户目录。Linux 解压后运行 rime。",
+              "旧版的应用内更新沿用 Online 的 ZIP 和 APK 文件名。切换版本类型请手动安装。"]
+    if intro:
+        lines += ["", intro]
+    if services:
+        lines += ["", "## Reign 书库同步服务（可选）", "",
+                  "仅服务器管理员需要下载。按 Reign 所在主机的平台选择签名包，在「服务中心」导入。",
+                  "", *[f"- {link(name)}" for name in SERVICES],
+                  f"- {link(PUBLISHER, '发布者公钥')} · [接入说明及公钥核对]({base}/blob/{tag}/docs/sync.md)"]
+    lines += ["", f"用 {link(SUMS)} 核对文件。iPhone 和 iPad 提供 [Xcode 工程及构建说明]({base}/blob/{tag}/docs/clients.md)。",
+              "", "本次为 Preview。macOS 应用使用临时签名，未经 Apple 公证。Windows 包未进行代码签名。"]
     if mobile:
-        lines.append("Android 和 PICO 安装包使用预览版开发证书签名，请勿用于商店分发。")
+        lines.append("Android 和 PICO 使用预览版开发证书签名。")
+    lines += ["", f"[AGPLv3 源码]({base}/tree/{tag}) · [Route 链接例外]({base}/blob/{tag}/ROUTE-EXCEPTION) · "
+              f"[Online 及服务包的运行库和第三方声明]({base}/tree/{tag}/docs/route)"]
     return "\n".join(lines)
 
 
@@ -187,14 +225,20 @@ def publish(directory):
     assets = {a["name"]: a for a in release["assets"]}
     mobile = set(assets) & APKS.keys()
     if mobile or os.getenv("REQUIRE_MOBILE") == "true":
-        require(mobile == APKS.keys(), "Both signed Preview APKs must be staged together")
-    require(assets.keys() <= PACKAGES | mobile | {SUMS}, "Unexpected draft attachments")
-    for name in sorted(mobile):
+        require(mobile == APKS.keys(), "All four signed Preview APKs must be staged together")
+    services = set(assets) & SERVICE_FILES
+    if services or os.getenv("REQUIRE_SERVICE") == "true":
+        require(services == SERVICE_FILES, "Expected all signed Reign packages and publisher.pub")
+    require(assets.keys() <= PACKAGES | mobile | services | {SUMS}, "Unexpected draft attachments")
+    for name in sorted(mobile | services):
         with (directory / name).open("xb") as output:
             subprocess.run(["gh", "api", "-H", "Accept: application/octet-stream",
                             f"{path}/assets/{assets[name]['id']}"], stdout=output, check=True)
-        validate_apk(directory / name, tag)
-    hashes = {name: checksum(directory / name) for name in sorted(PACKAGES | mobile)}
+        if name in mobile:
+            validate_apk(directory / name, tag)
+    if services:
+        validate_services(directory)
+    hashes = {name: checksum(directory / name) for name in sorted(PACKAGES | mobile | services)}
     (directory / SUMS).write_text("".join(f"{value}  {name}\n" for name, value in hashes.items()))
     hashes[SUMS] = checksum(directory / SUMS)
 
@@ -218,7 +262,7 @@ def publish(directory):
     # Drafts can revert to an untagged placeholder if tag_name is omitted.
     published = api(f"{path}/{rid}", "PATCH", {
         "tag_name": tag, "target_commitish": sha,
-        "name": title, "body": release_notes(repo, tag, bool(mobile)),
+        "name": title, "body": release_notes(repo, tag, bool(mobile), bool(services)),
         "draft": False, "prerelease": True, "make_latest": "false",
     })
     require(published["prerelease"] and not published["draft"] and published["tag_name"] == tag,

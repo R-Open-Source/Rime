@@ -20,7 +20,11 @@ on:
         required: false
         default: ''
       require_mobile:
-        description: Require both locally signed APKs in the matching draft
+        description: Require all four locally signed APKs in the matching draft
+        type: boolean
+        default: false
+      require_service:
+        description: Require all three signed Reign packages and their publisher in the draft
         type: boolean
         default: false
 
@@ -50,7 +54,7 @@ jobs:
     needs: plan
     name: Rime (${{ matrix.platform }})
     runs-on: ${{ matrix.runner }}
-    timeout-minutes: 70
+    timeout-minutes: 100
     env:
       RIME_RELEASE_TAG: ${{ needs.plan.outputs.tag }}
     strategy:
@@ -71,7 +75,7 @@ jobs:
         if: runner.os == 'Linux'
         run: |
           sudo apt-get update
-          sudo apt-get install -y build-essential pkg-config libfontconfig-dev libfreetype-dev \
+          sudo apt-get install -y build-essential libdbus-1-dev pkg-config libfontconfig-dev libfreetype-dev \
             libwayland-dev libxkbcommon-dev libxkbcommon-x11-dev libxcb1-dev \
             libxcb-shape0-dev libxcb-xfixes0-dev libvulkan-dev libasound2-dev
       - uses: actions/setup-python@v5
@@ -89,30 +93,29 @@ jobs:
         run: |
           rustup target add aarch64-apple-darwin
           echo "CARGO_BUILD_TARGET=aarch64-apple-darwin" >> "$GITHUB_ENV"
-      - name: Build the desktop reader and self-hosted server
-        run: cargo build --locked --release -p rime -p rime-server
-      - name: Run native tests or link cross-target test binaries
+      - name: Build, test and package both reader editions
         shell: bash
         run: |
-          flags=()
-          if [[ -n "${CARGO_BUILD_TARGET:-}" ]]; then flags+=(--no-run); fi
-          cargo test --locked --release -p rime -p rime-protocol -p rime-core -p rime-server "${flags[@]}"
-      - name: Assemble and verify the macOS bundle and server architecture
-        if: runner.os == 'macOS'
-        env:
-          ARCH: ${{ matrix.platform == 'macos-aarch64' && 'arm64' || 'x86_64' }}
-        run: |
-          ./scripts/macos.sh
-          base="target/${CARGO_BUILD_TARGET:+$CARGO_BUILD_TARGET/}release"
-          lipo "$base/Rime.app/Contents/MacOS/Rime" -verify_arch "$ARCH"
-          lipo "$base/rime-server" -verify_arch "$ARCH"
-      - name: Package the reader and server separately
-        run: python scripts/package-preview.py
-      - name: Check the archive with the native updater
-        if: env.CARGO_BUILD_TARGET == ''
-        env:
-          RIME_TEST_PACKAGES: ${{ github.workspace }}/target/preview
-        run: cargo test --locked --release -p rime -- --ignored updates::tests::packaged_reader_passes_installer_checks
+          set -euo pipefail
+          for edition in offline online; do
+            export RIME_EDITION="$edition"
+            flags=(--locked --release --no-default-features)
+            if [[ "$edition" == online ]]; then flags+=(--features online); fi
+            cargo build -p rime "${flags[@]}"
+            tests=("${flags[@]}")
+            if [[ -n "${CARGO_BUILD_TARGET:-}" ]]; then tests+=(--no-run); fi
+            cargo test -p rime -p rime-core -p rime-protocol "${tests[@]}"
+            if [[ "$RUNNER_OS" == macOS ]]; then
+              ./scripts/macos.sh
+              base="target/${CARGO_BUILD_TARGET:+$CARGO_BUILD_TARGET/}release"
+              lipo "$base/Rime.app/Contents/MacOS/Rime" -verify_arch "${{ matrix.platform == 'macos-aarch64' && 'arm64' || 'x86_64' }}"
+            fi
+            python scripts/package-preview.py
+            if [[ -z "${CARGO_BUILD_TARGET:-}" ]]; then
+              export RIME_TEST_PACKAGES="$GITHUB_WORKSPACE/target/preview"
+              cargo test -p rime "${flags[@]}" -- --ignored updates::tests::packaged_reader_passes_installer_checks
+            fi
+          done
       - uses: actions/upload-artifact@v4
         with:
           name: rime-${{ matrix.platform }}
@@ -128,9 +131,17 @@ jobs:
       tag: ${{ needs.plan.outputs.tag }}
       from_build: true
 
+  android:
+    needs: plan
+    uses: ./.github/workflows/android.yml
+
+  services:
+    needs: plan
+    uses: ./.github/workflows/sync.yml
+
   publish:
     if: github.event_name == 'push' || inputs.publish
-    needs: [plan, package, installers]
+    needs: [plan, package, installers, services, android]
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     concurrency:
@@ -147,9 +158,14 @@ jobs:
           pattern: rime-*
           merge-multiple: true
           path: target/preview
-      - name: Verify archives and staged mobile apps, then publish the Preview
+      - name: Prepare the service signature verifier
+        run: |
+          rustup update stable --no-self-update
+          rustup default stable
+      - name: Verify archives and staged apps and services, then publish the Preview
         env:
           GH_TOKEN: ${{ github.token }}
           PREVIEW_TAG: ${{ needs.plan.outputs.tag }}
           REQUIRE_MOBILE: ${{ inputs.require_mobile }}
+          REQUIRE_SERVICE: ${{ inputs.require_service }}
         run: python3 scripts/publish-preview.py publish

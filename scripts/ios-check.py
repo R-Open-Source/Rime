@@ -27,7 +27,12 @@ def archive(app):
     check(not privacy["NSPrivacyTracking"], "Unexpected tracking declaration")
     check(not privacy["NSPrivacyCollectedDataTypes"], "Check data handling disclosures")
     check(len(privacy["NSPrivacyAccessedAPITypes"]) == 4, "Missing API declarations")
+    import os
+    from licenses import notices
+    edition = os.environ.get("RIME_EDITION", "online")
+    check((app / "Licenses.txt").read_bytes() == notices(edition), "Unexpected license bundle")
     executable = (app / "Rime").read_bytes()
+    check((b"rime:read" in executable) == (edition == "online"), "Wrong account features in iOS archive")
     check(b"RIME_UI_DOCUMENTS" not in executable, "Simulator fixture code found in Release")
     for document in Path("tests/fixtures").glob("*.txt"):
         check(not list(app.rglob(document.name)), "Unexpected test resource")

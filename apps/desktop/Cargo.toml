@@ -7,6 +7,8 @@ authors.workspace = true
 repository.workspace = true
 
 [features]
+default = ["online"]
+online = ["rime-core/online", "dep:keyring"]
 visual-tests = ["gpui_platform/test-support"]
 
 [dependencies]
@@ -28,6 +30,15 @@ libc = "0.2"
 
 [build-dependencies]
 cc = "1"
+
+[target.'cfg(target_os = "macos")'.dependencies]
+keyring = { version = "3.6.3", optional = true, features = ["apple-native"] }
+
+[target.'cfg(target_os = "windows")'.dependencies]
+keyring = { version = "3.6.3", optional = true, features = ["windows-native"] }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+keyring = { version = "3.6.3", optional = true, features = ["sync-secret-service", "crypto-rust"] }
 
 [target.'cfg(windows)'.build-dependencies]
 embed-resource = "3"

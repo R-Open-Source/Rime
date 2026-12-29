@@ -21,16 +21,14 @@ permissions:
 
 jobs:
   installer:
-    name: Install and verify (${{ matrix.platform }})
-    runs-on: ${{ matrix.runner }}
+    name: Install and verify (${{ matrix.platform }}, ${{ matrix.edition }})
+    runs-on: ${{ matrix.platform == 'windows-x86_64' && 'windows-2025' || 'macos-15-intel' }}
     timeout-minutes: 20
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - { platform: macos-aarch64, runner: macos-15-intel }
-          - { platform: macos-x86_64, runner: macos-15-intel }
-          - { platform: windows-x86_64, runner: windows-2025 }
+        platform: [macos-aarch64, macos-x86_64, windows-x86_64]
+        edition: [online, offline]
     env:
       RIME_RELEASE_TAG: ${{ inputs.tag }}
     steps:
@@ -51,12 +49,12 @@ jobs:
         if: ${{ !inputs.from_build }}
         env:
           GH_TOKEN: ${{ github.token }}
-        run: python scripts/installers.py ${{ matrix.platform }} --download-only
+        run: python scripts/installers.py ${{ matrix.platform }} --edition ${{ matrix.edition }} --download-only
       - name: Package and test the installer
-        run: python scripts/installers.py ${{ matrix.platform }} --test
+        run: python scripts/installers.py ${{ matrix.platform }} --edition ${{ matrix.edition }} --test
       - uses: actions/upload-artifact@v4
         with:
-          name: rime-installer-${{ matrix.platform }}
+          name: rime-installer-${{ matrix.platform }}-${{ matrix.edition }}
           path: target/installers/
           if-no-files-found: error
           compression-level: 0

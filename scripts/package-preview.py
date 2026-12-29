@@ -7,6 +7,9 @@ import sys
 import tempfile
 import zipfile
 
+from installers import archive_name
+from licenses import notices
+
 
 ROOT = Path(__file__).resolve().parents[1]
 TARGET = ROOT / os.environ.get("CARGO_TARGET_DIR", "target")
@@ -21,8 +24,8 @@ if not re.fullmatch(rf"v{re.escape(VERSION)}-preview\.[1-9]\d*", TAG):
     raise ValueError("Expected a preview tag matching Cargo.toml")
 
 
-def package(name, files):
-    dest = OUTPUT / f"{name}.zip"
+def package(name, files, edition):
+    dest = OUTPUT / name
     with tempfile.TemporaryDirectory(dir=OUTPUT) as work:
         staged = Path(work) / dest.name
         with zipfile.ZipFile(staged, "w", zipfile.ZIP_DEFLATED, compresslevel=6) as archive:
@@ -32,7 +35,7 @@ def package(name, files):
                 if src.is_symlink() or not src.is_file():
                     raise ValueError(f"Expected a regular file: {src}")
                 archive.write(src, relative)
-            archive.write(ROOT / "LICENSE", "LICENSE")
+            archive.writestr("LICENSE", notices(edition))
         with zipfile.ZipFile(staged) as check:
             if check.testzip() is not None:
                 raise ValueError(f"Corrupt package: {dest.name}")
@@ -83,13 +86,8 @@ def main():
             (icons / "io.github.ayasukaran.rread.desktop", "share/applications/io.github.ayasukaran.rread.desktop"),
         ])
     OUTPUT.mkdir(parents=True, exist_ok=True)
-    package(f"Rime-{suffix}", reader)
-    server = "rime-server" + ext
-    package(f"rime-server-{suffix}", [
-        (BUILD / server, server),
-        (ROOT / "README.md", "README.md"),
-        (ROOT / "docs/sync.md", "docs/sync.md"),
-    ])
+    edition=os.getenv("RIME_EDITION","online")
+    package(archive_name(suffix,edition),reader,edition)
 
 
 if __name__ == "__main__":

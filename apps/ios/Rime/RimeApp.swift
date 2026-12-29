@@ -18,7 +18,6 @@ private struct RootView: View {
     @ObservedObject var store: BookStore
     @Binding var night: Bool
     @State private var choosing = false
-    @State private var config = false
     @State private var panel = false
     @State private var about = false
 
@@ -54,27 +53,23 @@ private struct RootView: View {
                 if let reading = store.reading {
                     ReadingView(store: store, reading: reading)
                 } else {
-                    Bookshelf(store: store) { config = false; choosing = true }
+                    Bookshelf(store: store) { choosing = true }
                 }
             }
             if store.busy { ProgressView().accessibilityLabel("正在载入") }
         }
         .tint(night ? Color(rgb: 0xB7C7FF) : Color(rgb: 0x3456BB))
-        .fileImporter(isPresented: $choosing, allowedContentTypes: config ? [.json] : [.data]) { result in
+        .fileImporter(isPresented: $choosing, allowedContentTypes: [.data]) { result in
             switch result {
-            case .success(let url): store.choose(url, config: config)
+            case .success(let url): store.choose(url)
             case .failure(let error): store.notice = error.localizedDescription
             }
         }
-        .alert("同步整个书库", isPresented: Binding(
-            get: { store.pendingServer != nil },
-            set: { if !$0 { store.confirm(false) } }
-        )) {
-            Button("取消", role: .cancel) { store.confirm(false) }
-            Button("确认同步") { store.confirm(true) }
-        } message: {
-            Text("将同步原件、书名、书签、阅读位置和删除或恢复操作。连接仅在本次使用期间保留。\n\(store.pendingServer ?? "")")
+        #if !RIME_OFFLINE
+        .sheet(isPresented: $store.accountSheet, onDismiss: store.cancelLogin) {
+            AccountSheet(store: store)
         }
+        #endif
         .sheet(isPresented: $about) { AboutReader() }
         .sheet(isPresented: $panel) {
             if let reading = store.reading { contents(reading) }
@@ -100,24 +95,17 @@ private struct RootView: View {
                 Button { about = true } label: {
                     Label("帮助与隐私", systemImage: "info.circle")
                 }.labelStyle(.iconOnly).accessibilityIdentifier("about")
-                if store.connected {
-                    Menu {
-                        Button("同步书库") { store.sync() }
-                        Button("断开连接") { store.disconnect() }
-                    } label: {
-                        Label("同步", systemImage: "arrow.triangle.2.circlepath")
-                    }.labelStyle(.iconOnly).disabled(store.syncing)
-                } else {
-                    Button { config = true; choosing = true } label: {
-                        Label("连接同步服务器", systemImage: "icloud")
-                    }.labelStyle(.iconOnly).accessibilityIdentifier("connect")
-                }
+                #if !RIME_OFFLINE
+                Button { store.accountSheet = true } label: {
+                    Label("Reign 账号与同步", systemImage: store.connected ? "icloud.fill" : "icloud")
+                }.labelStyle(.iconOnly).accessibilityIdentifier("connect").disabled(store.savingAccount)
+                #endif
             }
             Button { night.toggle() } label: {
                 Label(night ? "日间" : "夜间", systemImage: night ? "sun.max" : "moon")
             }.labelStyle(.iconOnly)
             if store.reading == nil {
-                Button { config = false; choosing = true } label: {
+                Button { choosing = true } label: {
                     Label("导入", systemImage: "plus")
                 }.buttonStyle(.borderedProminent).labelStyle(.iconOnly).accessibilityIdentifier("import")
             }
@@ -175,16 +163,23 @@ private struct AboutReader: View {
             List {
                 Section("开始阅读") {
                     Text("点书架右上角的加号，从「文件」导入自己的 TXT、可重排 EPUB、CBZ 或图片 ZIP。Rime 不提供书源或公共书库。")
-                    Text("点书籍旁的更多按钮或长按封面，可修改书名或删除。删除后可在「最近删除」中恢复。改名、删除和恢复会在同步时应用到其他设备，不改写导入时选择的文件。")
+                    Text("点书籍旁的更多按钮或长按封面，可修改书名或删除。删除后可在「最近删除」中恢复。这些操作不改写导入时选择的文件。")
                     Text("阅读时左右滑动翻页。点目录跳转章节或书签，点书签图标保存或移除当前位置。")
                 }
                 Section("隐私与数据") {
                     Text("书籍、阅读进度和书签默认保存在本机。无广告、跟踪或第三方统计。系统备份由设备设置决定。")
-                    Text("同步可选。点云朵，选择自己服务器的 JSON 配置。确认后会上传整个书库，包含原件、书名、书签、进度与最近删除状态，也会下载该服务器上的书。请仅使用你信任的服务器。")
-                    Text("在同步菜单点「断开连接」可停止后续同步。令牌仅供本次运行使用。断开或删除 App 不会清除服务器上的数据。")
+                    #if !RIME_OFFLINE
+                    Text("登录 Reign 和同步书库均为可选功能。开启同步后，书籍原件、书名、进度、书签、划线、批注和删除状态会与个人空间同步。")
+                    Text("点云朵可暂停同步或退出登录。勾选保持登录后，授权保存在本机钥匙串。退出不会删除本机或个人空间的书籍。")
+                    #endif
                     Link("完整隐私政策", destination: URL(string: "\(project)/blob/main/docs/privacy.md")!)
                 }
                 Section("关于 Rime") {
+                    #if RIME_OFFLINE
+                    LabeledContent("版本类型", value: "Offline")
+                    #else
+                    LabeledContent("版本类型", value: "Online")
+                    #endif
                     LabeledContent("版本", value: Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "–")
                     Link("使用帮助与反馈", destination: URL(string: "\(project)/blob/main/docs/support.md")!)
                     Link("源代码与 AGPL-3.0 许可", destination: URL(string: project)!)
@@ -195,6 +190,67 @@ private struct AboutReader: View {
         }
     }
 }
+
+#if !RIME_OFFLINE
+private struct AccountSheet: View {
+    @ObservedObject var store: BookStore
+    @State private var issuer = "http://localhost:8780"
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                if let account = store.account {
+                    Section("个人空间") {
+                        Label(account.name(), systemImage: "person.crop.circle")
+                        Text(account.issuer()).foregroundStyle(.secondary)
+                    }
+                    Section {
+                        Toggle("在这台设备保持登录", isOn: Binding(get: { store.remembered }, set: {
+                            store.preferences(remember: $0, enable: store.connected)
+                        })).disabled(store.syncing || store.savingAccount)
+                        Toggle("同步书库", isOn: Binding(get: { store.connected }, set: {
+                            store.preferences(remember: store.remembered, enable: $0)
+                        }))
+                            .disabled(store.syncing || store.savingAccount)
+                        if store.connected {
+                            Button(store.syncing ? "正在同步…" : "立即同步") {
+                                store.accountSheet = false
+                                store.sync()
+                            }.disabled(store.syncing || store.savingAccount)
+                        }
+                    } footer: {
+                        Text("开启后会合并个人书库，上传和下载原书、进度、书签、划线和批注。改名、移入最近删除和恢复也会同步。")
+                    }
+                    Button("退出登录", role: .destructive) { store.logout() }.disabled(store.syncing || store.savingAccount)
+                } else if store.pending != nil {
+                    Section {
+                        ProgressView("在浏览器中确认登录，完成后回到 Rime。")
+                        Button("取消登录") { store.cancelLogin() }
+                    }
+                } else {
+                    Section {
+                        TextField("Reign 入口地址", text: $issuer)
+                            .textInputAutocapitalization(.never).autocorrectionDisabled()
+                            .keyboardType(.URL).accessibilityIdentifier("reign-issuer")
+                        Button("在浏览器登录") { store.login(issuer) }
+                            .disabled(issuer.trimmingCharacters(in: .whitespaces).isEmpty)
+                    } header: {
+                        Text("账号入口")
+                    } footer: {
+                        Text("填写本机 Reign Portal 或 HTTPS 账号地址。登录后可单独开启书库同步。")
+                    }
+                }
+                if !store.loginError.isEmpty { Text(store.loginError).foregroundStyle(.secondary) }
+            }
+            .navigationTitle("Reign")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                Button("完成") { store.accountSheet = false }.accessibilityIdentifier("reign-done")
+            }
+        }
+    }
+}
+#endif
 
 extension Color {
     init(rgb: Int) {

@@ -137,5 +137,17 @@ fn packaged_reader_passes_installer_checks() -> Result<()> {
     assert!(install::check_bundle(&app, CURRENT)? > 0);
     #[cfg(not(target_os = "macos"))]
     assert!(app.is_file());
+    #[cfg(target_os = "macos")]
+    let app = app.join("Contents/MacOS/Rime");
+    let result = std::process::Command::new(app).arg("--edition").output()?;
+    assert!(result.status.success());
+    assert_eq!(
+        String::from_utf8(result.stdout)?.trim(),
+        if cfg!(feature = "online") {
+            "online"
+        } else {
+            "offline"
+        }
+    );
     Ok(())
 }

@@ -52,7 +52,7 @@ internal fun UpdateDialog(updates: SoftwareUpdates, canInstall: Boolean, close: 
                 Command("关闭", onClick = close)
             }
             Label(headline, size = 16, strong = true, lines = 2)
-            Label("当前版本  ${updates.version}", size = 14, color = colors.secondary, lines = 2)
+            Label("$EDITION · ${updates.version}", size = 14, color = colors.secondary, lines = 2)
             if (phase == Phase.Downloading) {
                 Box(Modifier.fillMaxWidth().height(5.dp).clip(RoundedCornerShape(4.dp))
                     .background(colors.selection)) {

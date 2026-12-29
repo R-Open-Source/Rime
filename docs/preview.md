@@ -1,37 +1,66 @@
 # 发布 Rime Preview
 
-[Build & publish Preview](../.github/workflows/preview.yml) 从同一个提交构建 macOS Apple 芯片、macOS Intel、Windows x64、Linux x64 和 Linux ARM64。每个平台产出一个阅读器 ZIP 和一个服务端 ZIP。Mac 同时发布两种架构的 DMG，Windows 发布 x64 Setup。Android 和 PICO 安装包在维护者本地签名，按需随同一版本发布。iOS 在[另一个任务](../.github/workflows/ios.yml)验证，Preview 不包含 IPA。
+[主构建](../.github/workflows/preview.yml)按同一提交构建 Offline 与 Online。预览版标为 Pre-release，`make_latest` 为 `false`，不更新正式更新源。版本由 Cargo 工作区和 `crates/core/PREVIEW` 决定。预览标签为 `vX.Y.Z-preview.N`。
 
-## 从主分支发布
+| 目标 | 同一次预览中包含的制品 | 核对方式 |
+| --- | --- | --- |
+| macOS Apple 芯片、Intel | 每种架构 2 个 ZIP、2 个 DMG | 应用标识、架构、版本、版本类型、签名、拖放布局与复制 |
+| Windows x64 | 2 个 ZIP、2 个 Setup.exe | 安装、覆盖安装、启动、快捷方式、卸载与保留用户文件 |
+| Linux x64、ARM64 | 每种架构 2 个 ZIP | 原生测试、更新器解压和可执行文件核对 |
+| Android、PICO Space Pro | 各 2 个 ARM64 APK | 本地签名、应用 ID、版本、架构、对齐、证书与更新目标 |
+| Reign 0.4 | Linux amd64 / arm64、macOS arm64 共 3 个签名服务包和一个 `publisher.pub` | 分别验签，核对目标、可执行文件、清单和发布者 |
+| iOS | [独立工作流](../.github/workflows/ios.yml)按版本类型归档和验证 | iPhone、iPad 模拟器与未签名设备归档，不发布 IPA |
 
-1. 更新 Cargo 工作区版本、锁文件和 `crates/core/PREVIEW` 中的完整标签，核对各端的版本号与构建号。更新内容可写入 `docs/releases/vX.Y.Z-preview.N.md`，工作流会自动附上下载表。
-2. 推送主分支。在 Actions 选择 **Build & publish Preview**，从主分支运行。默认采用仓库中的预览标签，需要覆盖时再填写预览序号 `number`，从 1 开始。默认勾选 `publish`，发布后标为 Pre-release，`make_latest` 固定为 `false`。仅验证构建时取消勾选，文件保留三天。Apple 芯片版默认由 Intel Mac 交叉编译，单独链接测试程序并检查应用和服务端架构。Intel Mac 任务实际运行测试。需要 Apple 芯片原生测试时，可手动将 `apple_runner` 设为 `macos-26` 或 `macos-15`。
-3. 也可以推送指向该提交的 `vX.Y.Z-preview.N` 标签触发同一流程。只选一种触发方式。流水线会拒绝错误版本号、正式版标签和覆盖已公开版本。
+完整发布有 24 个制品和一份 `SHA256SUMS`。Online 的更新 ZIP 与 APK 沿用旧文件名，Offline 加 `Offline-` 前缀。手动安装用的 DMG 与 Setup 文件名显式标示 `Online` 或 `Offline`。相同平台的两种版本共用数据目录和应用 ID。
 
-## 桌面安装包
+## 准备源代码和构建
 
-[安装包任务](../.github/workflows/installers.yml) 使用同一批 ZIP。macOS 挂载 DMG，检查 Finder 拖拽布局，将应用复制到临时目录并核对文件、签名、版本和架构。Windows 在 GitHub 的临时主机上以当前用户安装、覆盖安装和卸载，检查程序、快捷方式、卸载记录和用户文件。两种安装包保留客户端原有的更新方式。
+1. 更新工作区与锁文件、完整预览标签、应用版本、构建号及 `server/service.toml`。有服务改动时增加服务版本。同一应用的后续 Android 与 PICO 更新也要递增 `versionCode`。变更摘要写在 `docs/releases/<完整标签>.md`。
+2. 用 Python 3.11 或更新版本运行 `python3 -B scripts/test-preview.py`。检查两个功能组合的测试，运行 Android 和 iOS 工作流。核对 [Reign 的固定依赖](../Cargo.lock)、[Route 运行库许可](route/BINARY-LICENSE)和[链接例外](../ROUTE-EXCEPTION)。
+3. 运行 [Reign service verification](../.github/workflows/sync.yml)。两个原生 Linux 任务分别构建 musl 静态程序，在临时实例验收安装、升级、回滚、恢复、权限与双传输。只用核对了源码和工作流的成功构建。Mac 原生服务在 Apple 芯片的发布机上构建。
+4. 只有发布时才使用本机签名身份。通用构建和测试使用一次性密钥。现有的 Reign 发布者、移动 Preview 证书与 Mac 正式更新密钥互相独立。发布凭据不进仓库、命令输出或 Actions。
 
-若需要补做已有 Preview 的安装包，可单独运行 **Build desktop installers** 并输入已公开标签。任务核对原 ZIP 的 GitHub 摘要和内嵌标签，只生成经过测试的 Actions 产物，不修改已发布的附件。
+## 在本机签名
 
-## 同时提供移动端安装包
-
-沿用上一次 Preview 的开发证书，在本地给两个非调试 ARM64 APK 签名。先执行 `apksigner verify --print-certs` 和 `zipalign -c -P 16 4`，核对证书、版本、包名与对齐。请在仓库根目录使用已推送的源代码提交。例如准备 0.1.5 的第二版预览时，可在运行构建任务前创建草稿。
+以下命令从仓库根目录运行。先准备[客户端工具链](clients.md)、GitHub CLI 和对应 Reign 版本的可信 `reign-pack`。设置 `SERVICE_RUN` 为成功的服务构建 ID。设置 `REIGN_PACK`、`RIME_REIGN_PUBLISHER`、`RIME_PREVIEW_STORE`、`RIME_PREVIEW_PASSWORD`，通过受保护的本机渠道注入密码。发布者私钥保留在仓库外，只允许当前用户访问。使用已信任的发布者，客户端签名使用各自的证书。
 
 ~~~sh
-gh release create v0.1.5-preview.2 --target "$(git rev-parse HEAD)" \
-  --draft --prerelease --latest=false --title "Rime 0.1.5 Preview 2" \
-  --notes "等待跨平台构建和校验" \
-  dist/Rime-Android-arm64.apk dist/Rime-PICO-Space-Pro-arm64.apk
-gh workflow run preview.yml --ref main -f number=2 -f publish=true -f require_mobile=true
+export RIME_RELEASE_TAG="$(cat crates/core/PREVIEW)"
+stage="$(mktemp -d)"
+gh run view "$SERVICE_RUN" --json headSha,conclusion
+gh run download "$SERVICE_RUN" --pattern 'service-linux-*' --dir "$stage/build"
+cargo build --locked --release -p rime-server
+mkdir -p "$stage/build/service-macos-arm64"
+cp "${CARGO_TARGET_DIR:-target}/release/rime-server" "$stage/build/service-macos-arm64/"
+"$REIGN_PACK" check --dir server
+./scripts/sign-reign.sh "$stage/build" "$stage/publish"
+
+./scripts/android.sh all
+for project in android psp; do
+    ./scripts/gradle.sh "$project" :app:assembleOnlineRelease :app:assembleOfflineRelease
+done
+./scripts/sign-preview-apks.sh "$stage/publish"
+unset RIME_PREVIEW_PASSWORD
 ~~~
 
-构建前将环境变量 RIME_RELEASE_TAG 设为此次完整标签，例如 v0.1.5-preview.2，然后运行 [Android 绑定生成和打包](clients.md)。同一版本发布新的预览序号时也要递增两个 Gradle 工程的 versionCode。GitHub 工作流会为桌面构建自动注入同一标签。
+[签服务包脚本](../scripts/sign-reign.sh)将打包结果交给固定版本的 Reign 验证器，逐字节比对输入程序。[签 APK 脚本](../scripts/sign-preview-apks.sh)核对四个包的签名、应用信息、库、许可证和标签。检查 `$stage/publish` 只有上述 8 个文件。正式公开前在隔离环境对实际签名包执行[安装及恢复验收](sync.md#可重复验证)。私钥不会发给安装者。
 
-两个 APK 必须同时提供。工作流读取同一标签、同一提交的预发布草稿，核对 Android 包名、版本、构建号、原生库预览标签、ARM64 架构、调试标记和签名证书指纹。签名密钥保留在本机。没有提供 APK 时可单独发布桌面和服务端，下载表会按实际附件生成。
+## 发布
 
-## 核验和重试
+以合入后的主分支提交创建预发布草稿。确认它和所有签名制品的源码一致。使用下面的草稿方式时不要再推送同名标签。
 
-工作流运行测试，核对阅读器 ZIP 的标签注释、内容与完整性。原生任务还会用客户端更新器实际解压并检查对应压缩包。Mac 构建会检查 Swift 运行库路径，再在同架构主机上启动应用包中的程序并核对版本输出。最后生成 `SHA256SUMS`。只有全部附件上传完成且 GitHub 返回的文件名、字节数及 SHA-256 与本地结果相符才公开草稿。上传意外中断时，在同一次运行中重试失败的任务可复用校验一致的文件。遇到同名内容不一致的文件会停止。请核对草稿和提交，已公开的版本用新序号修正。
+~~~sh
+tag="$(cat crates/core/PREVIEW)"
+gh release create "$tag" --target "$(git rev-parse HEAD)" --draft --prerelease --latest=false \
+  --title "Rime ${tag#v}" --notes "正在核对安装包和签名" \
+  "$stage/publish/"*.apk "$stage/publish/"*.reign "$stage/publish/publisher.pub"
+gh workflow run preview.yml --ref main -f publish=true -f require_mobile=true -f require_service=true
+~~~
 
-本地执行 `python3 scripts/test-preview.py` 可离线验证发布保护规则，需要 Python 3.11 或更新版本。正式签名、Apple 公证及增量更新源独立管理，见[客户端更新](updates.md)。
+主构建默认同时打包两种桌面版。只测构建时设 `publish=false`。Apple 芯片版可在 Intel Mac 上交叉编译、链接测试并核对架构。如需原生 Apple 芯片运行可选择 `macos-26` 或 `macos-15`。独立的[安装包工作流](../.github/workflows/installers.yml)也能读取已有双版本预览的 ZIP 并验证，不修改已公开的附件。
+
+不带移动版或服务时，可取消对应的必备选项。草稿中只要出现其中任何一个附件，同组就必须完整。也可以由同版本标签推送触发，适合只发桌面版的情况。发布任务会拒绝正式标签、已公开的版本、不同提交的草稿和重复但内容不同的文件。
+
+## 复核
+
+工作流用上传前的摘要核对草稿附件，全部通过才公开。网络中断后可以在原运行中重试失败任务。公开后核对标签提交、Pre-release 标记、下载表、两版更新目标和全部 SHA-256，再清理本次临时目录。发现公开版本有误时递增预览序号。Mac 的正式签名、公证和差分更新见[客户端更新](updates.md)。

@@ -1,8 +1,15 @@
 # Rime
 
-原 rRead 已更名为 Rime。升级时保留原应用标识和已有书库。桌面端和同步服务仍识别原有的 `RREAD_HOME`、`RREAD_DATA`、`RREAD_BIND` 及 `RREAD_TOKEN`。桌面端使用环境变量同步时，请使用同一前缀的一对地址和令牌。
+本地小说和漫画阅读器，支持 macOS、Windows、Linux、iPhone、iPad、Android 和 PICO Space Pro。导入自己的 TXT、可重排 EPUB、CBZ 或图片 ZIP，打开就能读。应用不提供书源或公共图书资源。
 
-把本地小说或漫画导入书架，在自己的服务器上同步整本书、书名、阅读位置、书签、划线、批注和删除状态。已经下载的书可以离线阅读。换了屏幕或字号，小说按正文位置续读，漫画按原件页序续读。
+[下载预览版](https://github.com/R-Open-Source/Rime/releases) · [使用帮助](docs/support.md) · [部署同步服务](docs/sync.md)
+
+| 版本 | 本机阅读、进度、书签和笔记 | GitHub 直装版软件更新 | Reign 账号与书库同步 |
+| --- | --- | --- | --- |
+| Offline | 支持 | 支持 | 不包含 |
+| Online | 支持 | 支持 | 默认关闭，登录后仍需主动开启 |
+
+两个版本都可以不登录、不配服务器。两版共用应用标识，手动覆盖安装即可切换。iPhone 和 iPad 目前提供源码与构建说明，商店版由 App Store 更新。桌面沿用 rRead 的应用标识及旧版书库路径，可用 `RIME_HOME` 独立指定目录。
 
 ![Rime 桌面书架，左侧为资料库与最近阅读，主区直接显示书籍和进度](docs/previews/shelf.png)
 
@@ -10,9 +17,9 @@
 
 ## 开发预览版
 
-从 [GitHub Releases](https://github.com/R-Open-Source/Rime/releases) 下载安装。Mac 选择对应芯片的 **DMG**，打开后将 Rime 拖入「应用程序」。Windows x64 运行 **Setup.exe**，也可下载便携 ZIP。Linux 请下载对应架构的 ZIP。
+从 [GitHub Releases](https://github.com/R-Open-Source/Rime/releases) 下载安装。Online 的 ZIP 和 APK 沿用旧文件名，Offline 的文件名带 `Offline-`。Mac 选择对应芯片的 **DMG**，打开后将 Rime 拖入「应用程序」。Windows x64 运行 **Setup.exe**，也可下载便携 ZIP。Linux 请下载对应架构的 ZIP。
 
-**0.1.4 及更早版本需要手动升级一次。Intel Mac 请安装 0.1.5 Preview 2 或更新版本。** 从 0.1.5 起，桌面端在书架侧栏点击圆形下载图标，或按 **⌘⇧U / Ctrl+Shift+U** 打开[软件更新](docs/updates.md)。默认每天检查，点「下载更新」后可继续阅读，准备好再点「重启更新」。可单独开启后台自动下载。Android 和 PICO 直装版在书架点「更新」，由系统确认安装。iPhone 和 iPad 使用 App Store 更新。
+**首次安装请按平台和版本类型选包。** 从 0.1.5 起，桌面端在书架侧栏点击圆形下载图标，或按 **⌘⇧U / Ctrl+Shift+U** 打开[软件更新](docs/updates.md)。默认每天检查，点「下载更新」后可继续阅读，准备好再点「重启更新」。可单独开启后台自动下载。Android 和 PICO 直装版在书架点「更新」，由系统确认安装。iPhone 和 iPad 使用 App Store 更新。
 
 | 平台 | 当前验证范围 |
 | --- | --- |
@@ -20,17 +27,18 @@
 | Linux | Ubuntu 上完成编译、链接与测试，使用 Xvfb 启动客户端并导入样书 |
 | Windows | 完成编译、链接与测试，尚未操作实体桌面窗口 |
 | iOS | SwiftUI 应用通过无签名设备构建，iPhone 与 iPad 模拟器通过文件导入、加书签、重启及覆盖升级测试 |
-| Android | ARM64 模拟器通过文件导入、跳章、书签、界面重建及自托管同步测试 |
+| Android | 手机和 PICO 生成独立的 ARM64 安装包。Android 模拟器验证导入、跳章、书签和界面重建 |
 | PICO Space Pro | 已在 PICO 模拟器启动默认空间大屏。沉浸入口和退出逻辑已实现，真机视觉、输入与性能待验证 |
 
-客户端共用 Rust 核心，使用 SQLite 存放本机索引和离线进度。同步服务运行 PostgreSQL，原件放在独立的数据卷。各客户端通过同一套 HTTP API 同步，不需要挂载 NAS。
+客户端共用 Rust 核心，SQLite 存放本机索引和离线进度。Online 使用 Reign 账号、Route 连接和独立的签名服务包。[Reign 0.4.0-pre.1](https://github.com/R-Open-Source/Reign/releases/tag/v0.4.0-pre.1) 管理服务端 SQLite、原件、审计与备份。无需 NAS、单独的数据库容器或业务端口。
 
 ## 本机阅读
 
 使用当前稳定版 Rust 和系统原生构建工具。在仓库根目录运行
 
 ~~~sh
-cargo run --locked -p rime
+cargo run --locked -p rime --no-default-features  # Offline
+cargo run --locked -p rime                        # Online
 ~~~
 
 应用不提供图书或书源。可以直接拖入 TXT、可重排 EPUB、CBZ 或图片 ZIP。支持多文件导入，文件内容相同会去重。原件复制进本地数据目录，导入不会改写源文件。
@@ -75,64 +83,28 @@ cargo run --locked -p rime
 
 点「删除」后需要再次确认。误操作可直接「撤销」，以后也能进[最近删除](docs/previews/trash.png)点「恢复」。原书、书签、划线、批注和进度都会保留。目前没有自动清空期限，移除书籍不会释放已用空间。
 
-**跨端使用需将同步服务和各端升级至 0.1.3 或更新版本。** 同一书库的设备会在下次同步时应用改名、删除和恢复。离线操作先保存在本机。全新设备只接收已删除书籍的基本信息，恢复时再下载原件。
+开启同步后，同一账号的设备会在下次同步时应用改名、删除和恢复。离线操作先保存在本机。全新设备只接收已删除书籍的基本信息，恢复时再下载原件。
 
 ## 自托管同步
 
-**划线与批注同步需 0.1.4 及以上版本的服务端。** 旧服务不支持时标记会先留在本机，升级后重试即可。此版本在桌面端提供标记的创建、查看和编辑。移动端仍使用原来的阅读界面。
+1. 管理员按[安装说明](docs/sync.md)在 Reign 服务中心导入对应服务器架构的 <code>.reign</code> 包。其他读者只需安装 Online 客户端。
+2. 在桌面侧栏点「登录 Reign」，Android 和 PICO 点「登录」，iOS 点云朵。在[账号入口](docs/previews/reign.png)填本机 Portal 或 HTTPS 地址，打开系统浏览器。PICO 可在另一台受信设备确认设备码。
+3. 核对账号后再点「开启同步」。这会双向合并整个个人书库，包含原件、书名、阅读位置、书签、划线、批注及最近删除。只想本地阅读时，保留默认设置即可。
+4. 「在这台设备保持登录」默认关闭。开启后由系统凭据库保护授权，重启会记住同步开关。可以暂停同步、取消保持登录或退出账号，三者都会保留本机书籍。
 
+私有部署中，每台设备需有自己的 Reign Portal，或使用部署方已提供的兼容 HTTPS 账号入口。移动客户端不内置 Portal。
 
-单个部署对应一个私人书库。所有接入的设备持有相同的读写权限。首次启动时服务自动执行数据库迁移。
-
-### 使用 Docker Compose
-
-在仓库根目录执行以下命令。需要 Python 3 和带 Compose 的 Docker。把示例域名换成自己的 HTTPS 地址。只在同一台电脑试用时，省略地址即可使用本机回环地址。
-
-~~~sh
-python3 scripts/init-sync.py https://reader.example.org
-docker compose up -d --build --wait
-curl --fail http://127.0.0.1:8686/health
-~~~
-
-从旧部署升级时，继续使用原有的 `.env`、Compose 项目名和数据卷。默认项目名仍为 `rread`。原先自定义过项目名的部署需要继续用 `-p` 指定该名称。
-
-初始化只执行一次。服务端的 <code>.env</code> 包含数据库密码和令牌。将 <code>sync.json</code> 通过私密渠道传给自己的客户端，在书架选择连接并确认目标地址。程序会把本机书架中的**全部在架原件**发给对应服务。首次上传前已经移入「最近删除」的本地书会留在本机。重启服务时复用原有文件，日常更新可重复执行第二条命令。
-
-默认只在宿主机回环地址暴露 API，PostgreSQL 没有对外映射端口。多设备使用时，请为服务配置 HTTPS 反向代理。请求体限制应允许至少 1 MiB 的二进制分块。数据库和原件分别保存在 <code>database</code> 与 <code>originals</code> 两个卷中，迁移、备份和恢复时需要一起保留。
-
-### 直接运行服务
-
-也可以使用自己的 PostgreSQL 空库。创建独立的数据库用户，在可信的本地终端配置下列环境变量。
-
-~~~sh
-export DATABASE_URL='postgresql://localhost/rread'
-export RIME_DATA="$HOME/rime-data"
-export RIME_TOKEN="$(openssl rand -hex 32)"
-cargo run --locked -p rime-server
-~~~
-
-请保管本次生成的令牌，后续重启复用它。默认只监听 <code>127.0.0.1:8686</code>。跨机器连接需要在服务前配置 HTTPS。不要将数据库或明文 API 直接暴露到公网。
-
-连接文件格式如下。配置仅在本次运行期间有效。桌面端也可以用 <code>RIME_SERVER</code> 和 <code>RIME_TOKEN</code> 环境变量启动，启动时将直接连接该库。
-
-~~~json
-{
-  "server": "https://reader.example.org",
-  "token": "替换成服务端实际的随机令牌"
-}
-~~~
-
-下载和上传按 1 MiB 分块，验证原件 SHA-256。TXT 在压缩收益足够时使用 Zstandard，已压缩的图片和 EPUB 默认原样传输。完整副本需要相应的磁盘空间。设备离线时进度保存在本地，重新联网后可在书架执行“同步书库”。两端进度冲突时打开书籍选择要保留的续读点。
+从 0.1.x 升级时，旧版地址、共享令牌和 JSON 连接文件不再生效。已经绑定旧服务器的书库会拒绝直接上传到新空间，请先看[旧书库说明](docs/sync.md#旧书库)。
 
 [同步协议和恢复说明](docs/sync.md) · [架构设计及试验记录](DESIGN.md) · [隐私政策](docs/privacy.md) · [使用帮助](docs/support.md)
 
 ## 当前限制
 
-EPUB 支持基本 XHTML 正文阅读和书内顺序，暂未实现完整 CSS、固定版式、DRM 与插图排版。漫画先支持 JPEG、PNG、WebP 单页阅读。服务端当前面向个人使用，不含多账号管理、在线书源或端到端加密。书签的移除也会同步，且不进入「最近删除」。请单独备份原件及数据库。
+EPUB 支持基本 XHTML 正文阅读和书内顺序，暂未实现完整 CSS、固定版式、DRM 与插图排版。漫画先支持 JPEG、PNG、WebP 单页阅读。每个 Reign 账号对应独立个人空间。传输使用 Route 加密，受信的 Reign 网关与 Rime 服务能读取同步内容。书签的移除也会同步，且不进入「最近删除」。请单独备份原件及数据库。
 
 ## 预发布包
 
-在 [Releases](https://github.com/R-Open-Source/Rime/releases) 选择标有 Pre-release 的版本。桌面阅读器用 `Rime-` 开头，同步服务端用 `rime-server-` 开头。请按系统和处理器架构下载，并用同一版本的 `SHA256SUMS` 校验。
+在 [Releases](https://github.com/R-Open-Source/Rime/releases) 选择标有 Pre-release 的版本。阅读器文件以 <code>Rime-</code> 开头。仅服务器管理员需要 <code>rime-server-*.reign</code> 和发布公钥。请按系统和处理器架构下载，并用同一版本的 `SHA256SUMS` 校验。
 
 维护者可以在 [Build & publish Preview](.github/workflows/preview.yml) 从主分支手动构建，或推送与工作区版本匹配的 `vX.Y.Z-preview.N` 标签。默认发布 GitHub Pre-release，不更新 Latest 或正式更新源。打包、校验及附加移动安装包的步骤见[发布说明](docs/preview.md)。
 
@@ -142,8 +114,8 @@ EPUB 支持基本 XHTML 正文阅读和书内顺序，暂未实现完整 CSS、�
 cargo test --locked --workspace
 ~~~
 
-网络集成测试需要专用的空测试库，详见 [同步测试](docs/sync.md)。仓库提供可手动运行的[桌面验证](.github/workflows/desktop.yml)、[iOS 界面测试](.github/workflows/ios.yml)和[容器恢复测试](.github/workflows/sync.yml)。界面预览由 GPUI 离屏渲染生成，使用随仓库发布的样书和[封面素材](apps/desktop/assets/README.md)。
+网络集成测试自动创建临时账号和独立书库，详见 [同步测试](docs/sync.md)。仓库提供可手动运行的[桌面验证](.github/workflows/desktop.yml)、[iOS 界面测试](.github/workflows/ios.yml)和[Reign 安装、回滚及双传输测试](.github/workflows/sync.yml)。界面预览由 GPUI 离屏渲染生成，使用随仓库发布的样书和[封面素材](apps/desktop/assets/README.md)。
 
-Copyright © 2026 AyasukaRan。项目源码采用 [GNU AGPL v3.0](LICENSE) (AGPL-3.0-only)。第三方组件与开发工具遵循各自许可。
+Copyright © 2026 AyasukaRan。项目源码采用 [GNU AGPL v3.0](LICENSE) (AGPL-3.0-only)。Online 和 Rime 服务包使用官方 Route 运行库，适用与 Reign 一致的 [Route 链接例外](ROUTE-EXCEPTION)。详见[运行库版本](docs/route/UPSTREAM)、[二进制许可](docs/route/BINARY-LICENSE)和[第三方声明](docs/route/THIRD-PARTY-NOTICES)。Offline 不链接 Route。
 
 应用图标为非官方同人绘制，制作与参考信息见[图标说明](apps/ios/Artwork.md)。

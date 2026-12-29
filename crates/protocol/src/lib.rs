@@ -1,4 +1,7 @@
 //! Wire types and the bounded block codec shared by the server and clients.
+#[cfg(feature = "online")]
+pub mod reign;
+
 use anyhow::{Result, bail, ensure};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -48,11 +51,13 @@ impl ShelfEdit {
     }
 }
 #[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, PartialEq, Eq, PartialOrd, Ord)]
+#[serde(deny_unknown_fields)]
 pub struct Location {
     pub part: u32,
     pub offset: u32,
 }
 #[derive(Clone, Serialize, Deserialize, Debug, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
 pub struct Meta {
     pub id: String,
     pub title: String,
@@ -71,6 +76,7 @@ impl Meta {
             && (1..=MAX_BOOK).contains(&self.bytes)
             && (1..=200_000).contains(&self.parts)
             && !self.title.trim().is_empty()
+            && !self.title.contains('\0')
             && self.title.len() <= 1024
             && matches!(self.format.as_str(), "txt" | "epub" | "cbz" | "zip")
     }
@@ -83,6 +89,7 @@ impl Meta {
     }
 }
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
 pub struct Progress {
     pub device: String,
     pub seq: i64,
@@ -101,6 +108,7 @@ pub struct Reply {
     pub conflict: bool,
 }
 #[derive(Serialize, Deserialize, Debug, Clone)]
+#[serde(deny_unknown_fields)]
 pub struct Mark {
     pub id: String,
     pub position: Location,
@@ -109,12 +117,14 @@ pub struct Mark {
 }
 /// Exclusive end. All offsets count UTF-16 units of the imported text.
 #[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
 pub struct TextRange {
     pub start: Location,
     pub end: Location,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
 pub struct Annotation {
     pub id: String,
     pub range: TextRange,
@@ -151,6 +161,8 @@ pub struct Item {
 #[derive(Serialize, Deserialize, Debug)]
 pub struct Catalog {
     pub server: String,
+    /// Stable across upgrades. Rotated when Reign restores a backup.
+    pub snapshot: String,
     #[serde(default)]
     pub shelf_edits: bool,
     #[serde(default)]

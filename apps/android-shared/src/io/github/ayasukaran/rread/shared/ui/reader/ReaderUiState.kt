@@ -19,14 +19,14 @@ data class ReaderUiState(
     val filter: Filter = Filter.All, val panel: Boolean = false,
     val dark: Boolean = false, val font: Int = 20, val fitWidth: Boolean = false,
     val busy: Boolean = false, val syncing: Boolean = false, val connected: Boolean = false,
-    val pendingServer: String? = null, val message: String = "",
+    val accountOpen: Boolean = false, val message: String = "",
     val recentlyRemoved: Book? = null
 ) {
     val shelf get() = books.filter(filter::includes)
 }
 
 sealed interface Event {
-    data class Selected(val uri: Uri, val config: Boolean) : Event
+    data class Selected(val uri: Uri) : Event
     data class Open(val book: Book) : Event
     data class Rename(val book: Book, val title: String) : Event
     data class SetTrashed(val book: Book, val trash: Boolean) : Event
@@ -36,12 +36,10 @@ sealed interface Event {
     data class Font(val delta: Int) : Event
     data class Notice(val message: String) : Event
     data class Resolve(val local: Boolean) : Event
-    data class Confirm(val send: Boolean) : Event
     data object Back : Event
     data object Theme : Event
     data object Fit : Event
     data object Panel : Event
     data object Mark : Event
     data object Sync : Event
-    data object Disconnect : Event
 }

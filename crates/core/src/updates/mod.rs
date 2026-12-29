@@ -36,6 +36,7 @@ impl Target {
         })
     }
     pub fn asset(self) -> &'static str {
+        #[cfg(feature = "online")]
         match self {
             Self::MacArm => "Rime-macos-aarch64.zip",
             Self::MacIntel => "Rime-macos-x86_64.zip",
@@ -44,6 +45,16 @@ impl Target {
             Self::WindowsIntel => "Rime-windows-x86_64.zip",
             Self::Android => "Rime-Android-arm64.apk",
             Self::Pico => "Rime-PICO-Space-Pro-arm64.apk",
+        }
+        #[cfg(not(feature = "online"))]
+        match self {
+            Self::MacArm => "Rime-Offline-macos-aarch64.zip",
+            Self::MacIntel => "Rime-Offline-macos-x86_64.zip",
+            Self::LinuxArm => "Rime-Offline-linux-aarch64.zip",
+            Self::LinuxIntel => "Rime-Offline-linux-x86_64.zip",
+            Self::WindowsIntel => "Rime-Offline-windows-x86_64.zip",
+            Self::Android => "Rime-Offline-Android-arm64.apk",
+            Self::Pico => "Rime-Offline-PICO-Space-Pro-arm64.apk",
         }
     }
 }

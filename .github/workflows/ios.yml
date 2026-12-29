@@ -12,6 +12,13 @@ permissions:
 
 jobs:
   ios:
+    name: iOS (${{ matrix.edition }})
+    strategy:
+      fail-fast: false
+      matrix:
+        edition: [offline, online]
+    env:
+      RIME_EDITION: ${{ matrix.edition }}
     runs-on: ${{ inputs.apple_runner || 'macos-26' }}
     # Intel simulators need more time to boot, run both devices and reinstall.
     timeout-minutes: ${{ inputs.apple_runner == 'macos-15-intel' && 85 || 45 }}
@@ -46,7 +53,7 @@ jobs:
         uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: Rime-screens
+          name: Rime-screens-${{ matrix.edition }}
           path: ${{ runner.temp }}/store-screens
           if-no-files-found: warn
           retention-days: 7

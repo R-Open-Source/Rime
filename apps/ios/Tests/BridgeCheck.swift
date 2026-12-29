@@ -6,21 +6,14 @@ struct BridgeCheck {
         let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: folder) }
         let client = MobileLibrary(root: folder.path)
-        let env = ProcessInfo.processInfo.environment
-        if let url = env["RIME_TEST_SERVER"], let token = env["RIME_TEST_TOKEN"] {
-            let connection = Server(server: url, token: token)
-            let report = try client.transfer(to: connection)
-            let books = try client.books()
-            let ferry = books.first { $0.title == "末班渡船" }!
-            let book = try client.open(ferry, at: nil, layout: .init(columns: 35, rows: 17), previous: nil)
-            precondition(!ferry.trashed && ferry.markCount == 1)
-            precondition(book.page.position.part == 1)
-            precondition(book.page.body.contains("船到河心"))
-            let comic = books.first { $0.title == "test" && $0.comic }!
-            let cover = try client.cover(id: comic.id)
-            precondition((cover?.count ?? 0) > 500)
-            print("Swift received \(report.downloaded) originals and restored the phone position.")
-        } else {
+        #if !RIME_OFFLINE
+        let request = try ReignLogin(issuer: "http://localhost:8780", platform: "ios")
+        precondition(request.url().contains("code_challenge_method=S256"))
+        request.cancel()
+        let cancelled = try? request.finish()
+        precondition(cancelled == nil)
+        #endif
+        do {
             let id = try client.importBook(path: CommandLine.arguments[1])
             let books = try client.books()
             precondition(books.count == 1 && books[0].id == id)

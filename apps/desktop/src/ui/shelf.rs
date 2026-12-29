@@ -221,50 +221,17 @@ impl Reader {
         } else {
             nav = nav.child(div().flex_1());
         }
-        let connected = self.sync.config.is_some();
-        let status = if !connected {
-            "连接同步服务器"
-        } else if self.sync.status.starts_with("待同步") {
-            "重试同步"
-        } else if self.sync.status.starts_with("正在") {
-            "正在同步…"
-        } else if self.sync.status.starts_with("已同步") {
-            "已同步"
-        } else {
-            "同步书库"
-        };
-        nav.child(
-            row()
-                .py(px(14.))
-                .flex_none()
-                .border_t_1()
-                .border_color(rgb(p.rule))
-                .justify_between()
-                .child(
-                    afford("server", Action::Sync, cx)
-                        .flex_1()
-                        .gap(px(9.))
-                        .p_2()
-                        .rounded(px(8.))
-                        .hover(move |s| s.bg(rgb(p.hover)))
-                        .child(glyph(
-                            if connected { "sync" } else { "cloud" },
-                            18.,
-                            p.muted,
-                        ))
-                        .child(label(status, 13., p.muted)),
-                )
-                .when(self.sync.connected_and_idle(), |row| {
-                    row.child(
-                        afford("disconnect", Action::Disconnect, cx)
-                            .p_2()
-                            .rounded(px(8.))
-                            .hover(move |s| s.bg(rgb(p.hover)))
-                            .child(label("断开", 12., p.muted)),
-                    )
-                })
-                .child(theme(self.appearance.night, p, cx)),
-        )
+        let footer = row()
+            .py(px(14.))
+            .flex_none()
+            .border_t_1()
+            .border_color(rgb(p.rule))
+            .justify_between();
+        #[cfg(feature = "online")]
+        let footer = self.account_footer(footer, p, cx);
+        #[cfg(not(feature = "online"))]
+        let footer = footer.child(label("Offline", 12., p.muted).ml_2());
+        nav.child(footer.child(theme(self.appearance.night, p, cx)))
     }
 }
 fn in_group(filter: u8, b: &Book) -> bool {
@@ -361,13 +328,17 @@ impl Reader {
             .child(title(group, 20., p.ink).flex_none())
             .child(div().flex_1());
         if !self.appearance.sidebar && width > 810. {
-            bar = bar.child(theme(self.appearance.night, p, cx)).child(tool(
-                "sync",
-                Action::Sync,
-                false,
-                p,
-                cx,
-            ));
+            bar = bar.child(theme(self.appearance.night, p, cx));
+            #[cfg(feature = "online")]
+            {
+                bar = bar.child(tool(
+                    "cloud",
+                    Action::Reign(sync::Command::Account),
+                    false,
+                    p,
+                    cx,
+                ));
+            }
         }
         if !self.appearance.sidebar
             && self.filter != 4
@@ -414,10 +385,8 @@ impl Reader {
                     .mt_6()
                     .gap_3()
                     .child(btn("选择文件", "add", Action::Pick, true, p, cx))
-                    .child(if self.books.iter().any(|b| b.trashed) {
-                        btn("最近删除", "trash", Action::Filter(4), false, p, cx)
-                    } else {
-                        btn("同步书库", "sync", Action::Sync, false, p, cx)
+                    .when(self.books.iter().any(|b| b.trashed), |d| {
+                        d.child(btn("最近删除", "trash", Action::Filter(4), false, p, cx))
                     }),
             )
     }
@@ -601,23 +570,6 @@ impl Reader {
             .flex_1()
             .min_w_0()
             .child(self.toolbar(width, p, cx));
-        if let Some(cfg) = &self.sync.pending {
-            main = main.child(
-                sheet(p)
-                    .mx(px(30.))
-                    .mb_2()
-                    .child(
-                        label(
-                            format!("将原书、书签、划线、批注和进度同步到 {}。改名、删除和恢复也会同步。本次连接仅在应用运行期间有效。", cfg.server),
-                            13.,
-                            p.ink,
-                        )
-                        .flex_1(),
-                    )
-                    .child(btn("取消", "", Action::Cancel, false, p, cx))
-                    .child(btn("确认同步", "", Action::Accept, true, p, cx)),
-            );
-        }
         if self.books.iter().all(|b| b.trashed) && self.filter == 0 && q.is_empty() {
             main = main.child(self.empty_shelf(width, p, cx));
         } else {
@@ -708,12 +660,7 @@ impl Reader {
             if self.filter == 4 {
                 if !items.is_empty() {
                     body = body.child(
-                        label(
-                            "书签和进度已保留。恢复后，已连接的设备会在同步时重新显示这本书。",
-                            13.,
-                            p.muted,
-                        )
-                        .mb_3(),
+                        label("书签和进度已保留。恢复后可在书架中继续阅读。", 13., p.muted).mb_3(),
                     );
                 }
                 for &i in items {

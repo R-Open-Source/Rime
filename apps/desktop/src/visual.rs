@@ -112,12 +112,7 @@ pub(super) fn run(dest: Option<PathBuf>) -> Result<()> {
         gpui_platform::current_headless_renderer,
     );
     let window = cx.open_window(size(px(1080.), px(760.)), |window, app| {
-        app.new(|cx| {
-            let mut reader = Reader::new(window, cx, root, Vec::new());
-            // Ignore any real account configured by the person running the tests.
-            reader.sync.config = None;
-            reader
-        })
+        app.new(|cx| Reader::new(window, cx, root, Vec::new()))
     })?;
     for (name, actions, edge) in [
         ("shelf", vec![], 214),
@@ -756,7 +751,6 @@ fn check_updates(cx: &mut HeadlessAppContext, tmp: &Path, dest: Option<&Path>) -
         let window = cx.open_window(size(px(width), px(height)), |w, app| {
             app.new(|cx| {
                 let mut r = Reader::new(w, cx, root, Vec::new());
-                r.sync.config = None;
                 r.appearance.night = width < 500.;
                 r
             })
@@ -815,6 +809,33 @@ fn check_updates(cx: &mut HeadlessAppContext, tmp: &Path, dest: Option<&Path>) -
         };
 
         paint(cx)?;
+        #[cfg(feature = "online")]
+        {
+            if width > 500. {
+                click(cx, 59., 730., MouseButton::Left)?;
+            } else {
+                window.update(cx, |s, w, cx| {
+                    s.perform(Action::Reign(sync::Command::Open), w, cx)
+                })?;
+                paint(cx)?;
+            }
+            window.read_with(cx, |r, _| {
+                assert!(r.sync.shown && r.sync.account.is_none() && r.sync.config.is_none());
+                assert_eq!(r.sync.issuer.value, "http://localhost:8780");
+            })?;
+            if let Some(dir) = dest {
+                cx.capture_screenshot(window.into())?
+                    .save(dir.join(format!("reign-{name}.png")))?;
+            }
+            window.update(cx, |s, w, cx| {
+                s.sync.issuer.value = "http://insecure.example".to_owned();
+                s.sync.issuer.move_to_end();
+                s.perform(Action::Reign(sync::Command::Login), w, cx);
+                assert!(s.sync.login.is_none() && !s.sync.error.is_empty());
+            })?;
+            key(cx, "escape")?;
+            window.read_with(cx, |s, _| assert!(!s.account_open()))?;
+        }
         if width > 500. {
             click(cx, 147., 28., MouseButton::Left)?;
         } else {

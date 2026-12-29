@@ -241,6 +241,10 @@ impl Search {
 
 impl Reader {
     fn field(&self) -> &Search {
+        #[cfg(feature = "online")]
+        if self.sync.shown {
+            return &self.sync.issuer;
+        }
         if self.editing_note() {
             &self.tools.draft
         } else if self.editing_query() {
@@ -252,6 +256,10 @@ impl Reader {
         }
     }
     pub(super) fn field_mut(&mut self) -> &mut Search {
+        #[cfg(feature = "online")]
+        if self.sync.shown {
+            return &mut self.sync.issuer;
+        }
         if self.editing_note() {
             &mut self.tools.draft
         } else if self.editing_query() {
@@ -277,7 +285,7 @@ impl Reader {
         self.field_mut().edit(range, text, marked, selection);
         if self.editing_query() && !marked {
             self.find_in_book(cx);
-        } else if self.reading.is_none() && !self.renaming() {
+        } else if self.reading.is_none() && !self.renaming() && !self.account_open() {
             self.shelf_page = 0;
         }
         window.notify_text_input_changed(&self.focus);

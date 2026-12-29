@@ -44,7 +44,7 @@ internal fun Shelf(
     val trash = state.filter == Filter.Trash
     val recent = if (trash) null else books.firstOrNull { it.started } ?: books.firstOrNull()
     if (state.books.isEmpty() && !state.busy) {
-        EmptyShelf(pictures) { DocumentPicker.start(context, false) }
+        EmptyShelf(pictures) { DocumentPicker.start(context) }
         return
     }
     LazyVerticalGrid(
@@ -92,7 +92,11 @@ internal fun Shelf(
             }
             if (trash) {
                 item(span = { GridItemSpan(maxLineSpan) }) {
-                    Label(if (books.isEmpty()) "最近删除为空" else "恢复后，其他设备会在下次同步时重新显示这本书。",
+                    Label(when {
+                        books.isEmpty() -> "最近删除为空"
+                        state.connected -> "恢复后，其他设备会在下次同步时重新显示这本书。"
+                        else -> "恢复后可继续阅读，书签和进度都会保留。"
+                    },
                         size = 14, color = colors.secondary, lines = 3)
                 }
                 items(books, key = { it.id }, span = { GridItemSpan(maxLineSpan) }) { book ->

@@ -1,164 +1,236 @@
-//! Content-addressed storage, one writer per process. Run a single server per data directory.
-use super::*;
-use axum::{body::Bytes, http::HeaderMap};
-use std::{
-    fs::{self, File, OpenOptions},
-    io::{Read, Seek, SeekFrom, Write},
+//! Stored blocks are immutable objects. Reign can reuse them across upgrades.
+//! No host path, archive member or book title appears in a storage key.
+use crate::store::{self, Store, active};
+use anyhow::{Result, ensure};
+use reign_service::{
+    FileStore,
+    route::{CancellationToken, Code},
+    rusqlite::params,
 };
+use rime_protocol::{reign::*, *};
+use sha2::{Digest, Sha256};
+use std::io::Read;
 use tokio::task::spawn_blocking;
 
-fn checksum(path: &std::path::Path) -> std::io::Result<String> {
-    let mut hasher = Sha256::new();
-    std::io::copy(&mut File::open(path)?, &mut hasher)?;
-    Ok(format!("{:x}", hasher.finalize()))
+pub(super) struct Prefix {
+    book: String,
+    ns: String,
+    bytes: u64,
+    state: Sha256,
 }
-async fn ready(s: &App, id: &str) -> Api<Json<Upload>> {
-    let mut tx = s.pool.begin().await?;
-    lock(&mut tx).await?;
-    let size: i64 =
-        query_scalar("UPDATE books SET ready=true WHERE id=$1 RETURNING (meta->>'bytes')::bigint")
-            .bind(id)
-            .fetch_one(&mut *tx)
-            .await?;
-    publish(&mut tx, id).await?;
-    tx.commit().await?;
-    Ok(Json(Upload {
-        ready: true,
-        offset: size as u64,
-    }))
+
+fn key(id: &str, n: u64) -> String {
+    format!("{id}-{n:05}")
 }
-pub async fn begin(State(s): State<Shared>, Json(m): Json<Meta>) -> Api<Json<Upload>> {
-    if !m.valid() {
-        return Err(BAD);
+
+fn read(files: &FileStore, ns: &str, id: &str, number: u64, len: usize) -> Result<Vec<u8>> {
+    let file = files.open(ns, &key(id, number))?.ok_or(Code::NotFound)?;
+    let mut raw = Vec::with_capacity(len);
+    file.take(len as u64 + 1).read_to_end(&mut raw)?;
+    ensure!(raw.len() == len, Code::Internal);
+    Ok(raw)
+}
+
+impl Store {
+    fn slot(&self, ns: &str, id: &str) -> usize {
+        let hash = Sha256::digest([ns.as_bytes(), id.as_bytes()].concat());
+        hash[0] as usize % self.writers.len()
     }
-    let _permit = s.writer.lock().await;
-    let id = &m.id;
-    let mut tx = s.pool.begin().await?;
-    lock(&mut tx).await?;
-    if query("INSERT INTO books(id,meta) VALUES($1,$2) ON CONFLICT DO NOTHING")
-        .bind(id)
-        .bind(serde_json::to_value(&m)?)
-        .execute(&mut *tx)
-        .await?
-        .rows_affected()
-        > 0
-    {
-        publish(&mut tx, id).await?;
+
+    pub(super) async fn begin(
+        &self,
+        ns: &str,
+        meta: Meta,
+        cancel: &CancellationToken,
+    ) -> Result<Upload> {
+        ensure!(meta.valid(), Code::InvalidArgument);
+        let _slot = self.writers[self.slot(ns, &meta.id)].lock().await;
+        let (space, cancel, limit) = (
+            ns.to_owned(),
+            cancel.clone(),
+            self.config.max_book_mib << 20,
+        );
+        self.db
+            .transaction(move |db| {
+                active(&cancel)?;
+                if let Some((item, offset)) = store::find(db, &space, &meta.id)? {
+                    ensure!(
+                        item.meta.bytes == meta.bytes
+                            && item.meta.parts == meta.parts
+                            && item.meta.format == meta.format,
+                        Code::Conflict
+                    );
+                    ensure!(
+                        offset <= meta.bytes && item.ready == (offset == meta.bytes),
+                        Code::Internal
+                    );
+                    return Ok(Upload {
+                        ready: item.ready,
+                        offset,
+                    });
+                }
+                ensure!(meta.bytes <= limit, Code::TooLarge);
+                let mut item = Item {
+                    meta,
+                    head: Head::default(),
+                    shelf: ShelfState::default(),
+                    ready: false,
+                    cursor: 0,
+                };
+                store::publish(db, &space, &mut item)?;
+                active(&cancel)?;
+                Ok(Upload {
+                    ready: false,
+                    offset: 0,
+                })
+            })
+            .await
     }
-    tx.commit().await?;
-    let existing = book(&s, id).await?;
-    if existing.meta.bytes != m.bytes || existing.meta.parts != m.parts {
-        return Err(CONFLICT);
+
+    async fn lookup(&self, space: &str, id: &str) -> Result<(Item, u64)> {
+        let (space, id) = (space.to_owned(), id.to_owned());
+        self.db
+            .run(move |db| store::find(db, &space, &id)?.ok_or_else(|| Code::NotFound.into()))
+            .await
     }
-    if s.dir.join(id).is_file() {
-        if existing.ready {
-            return Ok(Json(Upload {
+
+    pub(super) async fn upload(
+        &self,
+        ns: &str,
+        packet: &[u8],
+        cancel: &CancellationToken,
+    ) -> Result<Upload> {
+        let (header, wire) = unpack(packet).map_err(|_| Code::InvalidArgument)?;
+        let Block { book: id, number } = header.block;
+        ensure!(valid_id(&id), Code::InvalidArgument);
+        let mut slot = self.writers[self.slot(ns, &id)].lock().await;
+        let (item, start) = self.lookup(ns, &id).await?;
+        let size = item.meta.bytes;
+        let len = item.meta.block_len(number).ok_or(Code::InvalidArgument)?;
+        if item.ready {
+            return Ok(Upload {
                 ready: true,
-                offset: m.bytes,
-            }));
+                offset: size,
+            });
         }
-        return ready(&s, id).await;
-    }
-    let partial = s.dir.join(format!("{id}.part"));
-    let mut offset = match fs::metadata(&partial) {
-        Ok(meta) => meta.len(),
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => 0,
-        Err(e) => return Err(e.into()),
-    };
-    if offset > 0 && (offset % BLOCK as u64 != 0 || offset >= m.bytes) {
-        // A crash may interrupt a block write or leave a whole unverified partial.
-        offset = (offset.min(m.bytes - 1) / BLOCK as u64) * BLOCK as u64;
-        OpenOptions::new()
-            .write(true)
-            .open(partial)?
-            .set_len(offset)?;
-    }
-    Ok(Json(Upload {
-        ready: false,
-        offset,
-    }))
-}
-pub async fn upload(
-    State(s): State<Shared>,
-    Path((id, n)): Path<(String, u64)>,
-    headers: HeaderMap,
-    wire: Bytes,
-) -> Api<Json<Upload>> {
-    if !valid_id(&id) {
-        return Err(BAD);
-    }
-    let _permit = s.writer.lock().await;
-    let b = book(&s, &id).await?;
-    let length = b.meta.block_len(n).ok_or(BAD)?;
-    if b.ready && s.dir.join(&id).is_file() {
-        return Ok(Json(Upload {
-            ready: true,
-            offset: b.meta.bytes,
-        }));
-    }
-    let dir = s.dir.clone();
-    let hash = id.clone();
-    let offset = spawn_blocking(move || -> Api<u64> {
-        let h = |k: &str| headers.get(k).and_then(|v| v.to_str().ok()).ok_or(BAD);
-        let data = decode(h("x-codec")?, &wire, length, h("x-sha256")?).map_err(|_| BAD)?;
-        let path = dir.join(format!("{hash}.part"));
-        let mut f = OpenOptions::new().create(true).append(true).open(&path)?;
-        let start = f.metadata()?.len();
-        if start != n * BLOCK as u64 {
-            return Err(CONFLICT);
-        }
-        f.write_all(&data)?;
-        f.sync_data()?;
-        let end = start + data.len() as u64;
-        drop(f);
-        if end == b.meta.bytes {
-            if checksum(&path)? != hash {
-                fs::remove_file(path)?;
-                return Err(Error(
-                    StatusCode::UNPROCESSABLE_ENTITY,
-                    "file digest mismatch",
-                ));
+        ensure!(start == number * BLOCK as u64, Code::Conflict);
+        active(cancel)?;
+        let offset = start + len as u64;
+        let ready = offset == size;
+        let previous = slot.take();
+        let wire = wire.to_owned();
+        let files = self.files.clone();
+        let name = id.clone();
+        let space = ns.to_owned();
+        let token = cancel.clone();
+        let hash = spawn_blocking(move || -> Result<Option<Sha256>> {
+            let raw = decode(&header.codec, &wire, len, &header.sha256)
+                .map_err(|_| Code::InvalidArgument)?;
+            let mut hash = if let Some(prefix) = previous
+                && prefix.ns == space
+                && prefix.book == name
+                && prefix.bytes == start
+            {
+                prefix.state
+            } else {
+                // Rebuild only the confirmed prefix after a restart or cache eviction.
+                let mut state = Sha256::new();
+                for n in 0..number {
+                    active(&token)?;
+                    state.update(read(&files, &space, &name, n, BLOCK)?);
+                }
+                state
+            };
+            hash.update(&raw);
+            if ready && format!("{:x}", hash.clone().finalize()) != name {
+                return Ok(None);
             }
-            fs::rename(path, dir.join(hash))?;
-            #[cfg(unix)]
-            File::open(dir)?.sync_all()?;
+            active(&token)?;
+            ensure!(
+                files.put(&space, &key(&name, number), raw.as_slice())? == len as u64,
+                Code::Internal
+            );
+            Ok(Some(hash))
+        })
+        .await??;
+        let valid = hash.is_some();
+        let committed = if valid { offset } else { 0 };
+        let space = ns.to_owned();
+        let book = id.clone();
+        let token = cancel.clone();
+        // File publication is atomic. If the service stops before this commit,
+        // the next request overwrites the same unreferenced slot at the old offset.
+        self.db
+            .transaction(move |db| {
+                active(&token)?;
+                let changed = db.execute(
+                    "UPDATE books SET received=? WHERE space=? AND book=? AND received=?",
+                    params![
+                        i64::try_from(committed)?,
+                        space,
+                        book,
+                        i64::try_from(start)?
+                    ],
+                )?;
+                ensure!(changed == 1, Code::Conflict);
+                if valid && ready {
+                    let mut item = store::book(db, &space, &book)?;
+                    item.ready = true;
+                    store::publish(db, &space, &mut item)?;
+                }
+                active(&token)
+            })
+            .await?;
+        let Some(state) = hash else {
+            let files = self.files.clone();
+            let space = ns.to_owned();
+            spawn_blocking(move || -> Result<()> {
+                for n in 0..=number {
+                    files.remove(&space, &key(&id, n))?;
+                }
+                Ok(())
+            })
+            .await??;
+            return Err(Code::InvalidArgument.into());
+        };
+        if !ready {
+            *slot = Some(Prefix {
+                ns: ns.to_owned(),
+                book: id,
+                bytes: offset,
+                state,
+            });
         }
-        Ok(end)
-    })
-    .await??;
-    if offset == b.meta.bytes {
-        ready(&s, &id).await
-    } else {
-        Ok(Json(Upload {
-            ready: false,
-            offset,
-        }))
+        Ok(Upload { offset, ready })
     }
-}
-pub async fn download(
-    State(s): State<Shared>,
-    Path((id, n)): Path<(String, u64)>,
-) -> Api<Response> {
-    if !valid_id(&id) {
-        return Err(BAD);
+
+    pub(super) async fn download(
+        &self,
+        ns: &str,
+        block: Block,
+        cancel: &CancellationToken,
+    ) -> Result<Vec<u8>> {
+        let (item, _) = self.lookup(ns, &block.book).await?;
+        ensure!(item.ready && !item.shelf.trashed, Code::NotFound);
+        let len = item
+            .meta
+            .block_len(block.number)
+            .ok_or(Code::InvalidArgument)?;
+        let (files, ns, token) = (self.files.clone(), ns.to_owned(), cancel.clone());
+        spawn_blocking(move || {
+            active(&token)?;
+            let raw = read(&files, &ns, &block.book, block.number, len)?;
+            let (codec, data) = encode(&raw, item.meta.format == "txt")?;
+            active(&token)?;
+            pack(
+                &Header {
+                    block,
+                    codec: codec.to_owned(),
+                    sha256: digest(&raw),
+                },
+                &data,
+            )
+        })
+        .await?
     }
-    let b = book(&s, &id).await?;
-    if !b.ready {
-        return Err(MISSING);
-    }
-    let len = b.meta.block_len(n).ok_or(BAD)?;
-    let path = s.dir.join(id);
-    spawn_blocking(move || -> Api<Response> {
-        let mut f = File::open(path)?;
-        f.seek(SeekFrom::Start(n * BLOCK as u64))?;
-        let mut raw = vec![0u8; len];
-        f.read_exact(&mut raw)?;
-        let (kind, wire) = encode(&raw, b.meta.format == "txt")?;
-        Ok((
-            [("x-codec", kind.to_owned()), ("x-sha256", digest(&raw))],
-            wire,
-        )
-            .into_response())
-    })
-    .await?
 }

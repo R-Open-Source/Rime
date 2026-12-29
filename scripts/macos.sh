@@ -28,6 +28,12 @@ PY
     export RIME_SPARKLE_DIR
 fi
 
+edition="${RIME_EDITION:-online}"
+case "$edition" in
+    online) flags+=(--features online) ;;
+    offline) flags+=(--no-default-features) ;;
+    *) echo "Expected online or offline" >&2; exit 2 ;;
+esac
 cargo build --locked -p rime "${flags[@]}"
 target="${CARGO_TARGET_DIR:-target}/${CARGO_BUILD_TARGET:+$CARGO_BUILD_TARGET/}$profile"
 output="${RIME_MAC_OUTPUT_DIR:-$target}"
@@ -38,6 +44,7 @@ app="$stage/Rime.app"
 plist="$app/Contents/Info.plist"
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
 cp apps/desktop/Info.plist "$plist"
+plutil -insert RimeEdition -string "$edition" "$plist"
 install -m755 "$target/rime" "$app/Contents/MacOS/Rime"
 if [[ -n "${RIME_BUILD_NUMBER:-}" ]]; then
     [[ "$RIME_BUILD_NUMBER" =~ ^[1-9][0-9]*$ ]] || { echo "Invalid build number" >&2; exit 2; }
@@ -91,6 +98,7 @@ grep -F 'path /usr/lib/swift (offset ' "$stage/load-commands" >/dev/null || {
     exit 1
 }
 if [[ -z "$feed" && "$(lipo -archs "$binary")" == "$(uname -m)" ]]; then
+    test "$("$binary" --edition)" = "$edition"
     test "$(env -u DYLD_LIBRARY_PATH -u DYLD_FALLBACK_LIBRARY_PATH "$binary" --version)" = "Rime $tag" || {
         echo "The packaged reader did not start with the expected tag" >&2
         exit 1

@@ -95,12 +95,14 @@ struct Bookshelf: View {
             .padding(.horizontal, wide ? 30 : 18).padding(.bottom, 30)
             .buttonStyle(.plain)
         }
+        #if !RIME_OFFLINE
         .onChange(of: scenePhase) { _, phase in
             if phase == .active, store.connected, !store.busy, !store.syncing,
-               store.pendingServer == nil, editing == nil, removing == nil {
+               !store.accountSheet, editing == nil, removing == nil {
                 store.sync()
             }
         }
+        #endif
         .sheet(item: $editing) { book in
             RenameBook(book: book) { store.rename(book, to: $0) }
         }
@@ -110,7 +112,7 @@ struct Bookshelf: View {
             Button("取消", role: .cancel) {}
             Button("移至最近删除", role: .destructive) { store.setTrashed(book, true) }
         } message: { book in
-            Text("“\(book.title)”将在同步后从所有设备的书架移除。书签和进度会保留，可在「最近删除」中恢复。源文件不受影响。")
+            Text("“\(book.title)”将移至最近删除。书签和进度会保留，可在「最近删除」中恢复。源文件不受影响。")
         }
     }
 
@@ -162,7 +164,7 @@ struct Bookshelf: View {
 
     @ViewBuilder
     private func recycleList(_ entries: [Book]) -> some View {
-        Text(entries.isEmpty ? "最近删除为空" : "恢复后，其他设备会在同步时重新显示书籍、进度和书签。")
+        Text(entries.isEmpty ? "最近删除为空" : "恢复后可继续阅读，进度和书签会保留。")
             .font(.subheadline).foregroundStyle(.secondary)
         LazyVStack(spacing: 20) {
             ForEach(entries) { book in
@@ -327,7 +329,7 @@ private struct RenameBook: View {
                         Button("提取书名「\(extracted)」") { title = extracted }
                     }
                 } footer: {
-                    Text(isValid ? "书名会随书库同步，原文件名不变。" : "请输入 1 至 250 个字符。")
+                    Text(isValid ? "原文件名不变。" : "请输入 1 至 250 个字符。")
                 }
             }
             .navigationTitle("修改书名")

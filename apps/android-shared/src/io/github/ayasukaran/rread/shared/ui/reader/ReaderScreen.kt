@@ -31,13 +31,13 @@ fun ReaderScreen(
     val updates = model.updates
     var showUpdates by rememberSaveable { mutableStateOf(false) }
     LaunchedEffect(state.dark) { onTheme(state.dark) }
-    if (!spatial) BackHandler(state.reading != null || state.pendingServer != null) { dispatch(Event.Back) }
+    if (!spatial) BackHandler(state.reading != null || state.accountOpen) { dispatch(Event.Back) }
     CompositionLocalProvider(LocalPalette provides colors, SpatialWindow provides spatial) {
         val reading = state.reading
         var managedId by rememberSaveable { mutableStateOf<String?>(null) }
         LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
             updates.resumed()
-            if (!showUpdates && reading == null && managedId == null && state.connected && state.pendingServer == null &&
+            if (!showUpdates && reading == null && managedId == null && state.connected && !state.accountOpen &&
                 !state.busy && !state.syncing) dispatch(Event.Sync)
         }
         val surface = if (reading == null) colors.background else colors.paper
@@ -63,19 +63,17 @@ fun ReaderScreen(
                             size = if (reading == null && !compact) 24 else 18, strong = true)
                     }
                     if (reading == null) {
-                        Command("更新", updates.candidate != null, state.pendingServer == null) {
+                        Command("更新", updates.candidate != null, !state.accountOpen) {
                             showUpdates = true
                             updates.open()
                         }
-                        Command(if (state.syncing) "同步中" else "同步", enabled = !state.busy && !state.syncing) {
-                            if (state.connected) dispatch(Event.Sync) else DocumentPicker.start(context, true)
-                        }
+                        model.account.Button()
                     } else {
                         Command("目录", state.panel) { dispatch(Event.Panel) }
                     }
                     Command(if (state.dark) "日间" else "夜间") { dispatch(Event.Theme) }
                     if (reading == null) {
-                        Command("导入", true, !state.busy) { DocumentPicker.start(context, false) }
+                        Command("导入", true, !state.busy && !state.accountOpen) { DocumentPicker.start(context) }
                     } else {
                         Command(if (reading.marked) "已标" else "书签", reading.marked, !state.busy) {
                             dispatch(Event.Mark)
@@ -84,28 +82,14 @@ fun ReaderScreen(
                     stage?.invoke()
                 }
                 when {
-                    state.pendingServer != null -> {
-                        val server = state.pendingServer.orEmpty()
-                        Label("同步到 $server", size = 20, strong = true, lines = 4)
-                        Label(
-                            "确认后将同步原书、进度和书签。改名、移至最近删除和恢复也会同步到其他设备。连接配置仅在本次使用期间保留。",
-                            Modifier.padding(vertical = 18.dp), lines = 8
-                        )
-                        Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                            Command("取消") { dispatch(Event.Confirm(false)) }
-                            Command("确认同步", true) { dispatch(Event.Confirm(true)) }
-                        }
-                    }
+                    state.accountOpen -> model.account.Panel()
                     else -> {
                         if (state.message.isNotEmpty() || (reading == null && state.connected)) {
                             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                                Label(state.message.ifBlank { "已连接同步服务器" },
+                                Label(state.message.ifBlank { "书库同步已开启" },
                                     Modifier.weight(1f), 14, colors.secondary, lines = 3)
                                 state.recentlyRemoved?.let { book ->
                                     Command("撤销", true, !state.busy) { dispatch(Event.SetTrashed(book, false)) }
-                                }
-                                if (reading == null && state.connected && !state.syncing) {
-                                    Command("断开") { dispatch(Event.Disconnect) }
                                 }
                                 if (state.message.isNotEmpty()) {
                                     Command("关闭") { dispatch(Event.Notice("")) }
@@ -120,12 +104,12 @@ fun ReaderScreen(
                     }
                 }
             }
-            if (showUpdates && reading == null && state.pendingServer == null) {
+            if (showUpdates && reading == null && !state.accountOpen) {
                 UpdateDialog(updates, !state.busy && !state.syncing) { showUpdates = false }
             }
             managedId?.let { id ->
                 val book = state.books.firstOrNull { it.id == id && !it.trashed }
-                if (book == null || reading != null || state.pendingServer != null) {
+                if (book == null || reading != null || state.accountOpen) {
                     LaunchedEffect(id) { managedId = null }
                 } else {
                     BookActions(book, { managedId = null }, dispatch)

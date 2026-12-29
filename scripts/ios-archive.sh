@@ -14,6 +14,9 @@ if [[ -n "${RIME_BUILD_NUMBER:-}" ]]; then
     [[ "$RIME_BUILD_NUMBER" =~ ^[1-9][0-9]*$ ]] || { echo "Invalid build number" >&2; exit 2; }
     args+=("CURRENT_PROJECT_VERSION=$RIME_BUILD_NUMBER")
 fi
+if [[ "${RIME_EDITION:-online}" == offline ]]; then
+    args+=('SWIFT_ACTIVE_COMPILATION_CONDITIONS=$(inherited) RIME_OFFLINE')
+fi
 xcodebuild -quiet -project apps/ios/Rime.xcodeproj -scheme Rime \
     -destination 'generic/platform=iOS' -configuration Release \
     -archivePath "$archive" -derivedDataPath "${RUNNER_TEMP:-target}/ios-device" \
