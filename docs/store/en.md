@@ -12,7 +12,7 @@ Read TXT and reflowable EPUB files, adjust text size, switch to night mode and j
 
 Bookmark a passage or return to the place where you stopped.
 
-If you run your own Rime server, choose its configuration file and confirm the destination. The app then synchronises your entire private library, including original files, reading positions and bookmarks, in both directions. Local reading works without a server.
+With the Online edition, you can sign in to a private Reign instance and turn on library sync. This merges your original files, reading positions, bookmarks and notes across devices. Both editions work without an account.
 
 ## Keywords
 

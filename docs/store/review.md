@@ -9,12 +9,14 @@ The release build is a native viewer for files selected by the user. It includes
 3. Use the left and right page controls or swipe. Tap the bookmark icon. Use the list icon to navigate. Return to the shelf, close and reopen the app, then resume the book.
 4. Tap the information icon on the shelf to read the privacy summary or open the privacy policy. Reading works without a network connection or an account.
 
-## Optional private sync
+## Optional private sync for the Online build
 
-The developer does not operate a sync service for customers. Users may run an instance of the open-source Rime server. A server represents one private library. Reviewers should only use the isolated instance and test files supplied for review.
+The developer does not operate a public sync service. Users can connect to an instance of Reign with the Rime service installed. Each account has a separate personal library. Use only the test instance, credentials and documents provided privately for review.
 
-Tap the cloud icon on the shelf and select the review JSON from Files. Confirm the server address before continuing. This uploads the entire local test library and downloads the files from that private server. Bookmarks and reading positions are also synchronised. The sync menu offers “断开连接” to disconnect. The connection is held only during this app session. A local network permission prompt may appear when the chosen instance is on a local network.
+1. Tap the cloud icon, enter the supplied account address and tap “在浏览器登录”. Authorize the test account in the system browser and return to the app.
+2. Check the account. Sync and “在这台设备保持登录” are both off by default. Enable “同步书库” to merge the entire test library, including original files, progress, bookmarks and notes. A local network permission prompt may appear for a private network.
+3. Tap “立即同步” to refresh. Turn off “同步书库” to pause. If you opt into “在这台设备保持登录”, the device keychain protects the authorization and the app remembers whether sync is enabled. Tap “退出登录” to clear it. Files remain available on the device.
 
 ## Internal checklist for the submitter
 
-Remove this section before submission. Supply a working, isolated HTTPS test server and its JSON file privately to App Review. Include any necessary steps for accessing the test material. Confirm that names and buttons match the submitted language and build. Do not include a customer's data or a production access token.
+Remove this section before submission. For Offline remove the sync section, references to sync in metadata and any account instructions. For Online provide an isolated account and a working account endpoint reachable on a review device. Test sign-in, authorization and transfer from an external network. A localhost URL on the developer's computer is inaccessible to reviewers. Check each label against the submitted language and build. Keep personal libraries and production credentials out of all review materials.

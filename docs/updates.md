@@ -4,9 +4,13 @@
 
 ## GitHub 直装预览版
 
-**首次升级**　0.1.4 及以前的版本还没有内置安装器。请从 [Rime Releases](https://github.com/R-Open-Source/Rime/releases) 手动安装一次 0.1.5 或更新版本。用同一应用标识覆盖安装，保留数据目录。Mac 打开 DMG，将 Rime 拖入「应用程序」。Windows 运行 Setup，默认安装到当前用户的可写目录。ZIP 用户先解压再运行。无需升级同步服务器，也无需 GitHub 账号。
+0.2 起分 Offline 和 Online。两种版本都会检查软件更新。Offline 的更新文件名带 <code>Offline-</code>，Online 沿用 0.1.5 的 ZIP 和 APK 文件名。更新器只选择对应的类型、平台和架构。Mac 的 DMG 和 Windows 的 Setup 文件名显式标注版本类型，供手动安装。两个版本共用原有应用标识和本机数据目录，手动切换前请退出当前应用。
 
-**Intel Mac**　0.1.5 Preview 1 的 Intel 阅读器缺少 Swift 运行库搜索路径，可能在窗口出现前退出。请手动下载 Preview 2 或更新版本的 Rime-macos-x86_64.dmg，打开后拖拽替换应用，保留原书库。
+若曾开启保持登录，改用 Offline 前可在 Online 主动退出账号。Offline 不读取授权，也不会上传本地数据。以后重新装回 Online 时，先前保留的授权和同步偏好可能仍有效。
+
+**首次升级**　0.1.4 及以前的版本还没有内置安装器。请从 [Rime Releases](https://github.com/R-Open-Source/Rime/releases) 手动安装一次 0.1.5 或更新版本。用同一应用标识覆盖安装，保留数据目录。Mac 打开 DMG，将 Rime 拖入「应用程序」。Windows 运行 Setup，默认安装到当前用户的可写目录。ZIP 用户先解压再运行。软件更新无需 GitHub 账号。若曾使用 0.1.x 的独立同步服务，请先查看[同步切换说明](sync.md#旧书库)。
+
+**Intel Mac**　0.1.5 Preview 1 的 Intel 阅读器缺少 Swift 运行库搜索路径，可能在窗口出现前退出。请手动下载 Preview 2 或更新版本的 Intel Mac DMG，打开后拖拽替换应用，保留原书库。
 
 ### 电脑
 
