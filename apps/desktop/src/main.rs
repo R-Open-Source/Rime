@@ -645,6 +645,21 @@ fn library_root(legacy: PathBuf, current: PathBuf) -> PathBuf {
 }
 
 fn main() -> Result<()> {
+    if std::env::args_os().len() == 2
+        && std::env::args_os()
+            .nth(1)
+            .is_some_and(|arg| arg == "--edition")
+    {
+        println!(
+            "{}",
+            if cfg!(feature = "online") {
+                "online"
+            } else {
+                "offline"
+            }
+        );
+        return Ok(());
+    }
     // The packaged executable must pass through the system loader before
     // publication. A version query never opens a window or a user library.
     if std::env::args_os().len() == 2

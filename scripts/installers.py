@@ -15,11 +15,22 @@ import urllib.request
 import zipfile
 
 ROOT = Path(__file__).resolve().parents[1]
-INSTALLERS = {
-    "macos-aarch64": "Rime-macos-aarch64.dmg",
-    "macos-x86_64": "Rime-macos-x86_64.dmg",
-    "windows-x86_64": "Rime-windows-x86_64-Setup.exe",
-}
+EDITIONS = ("online", "offline")
+PLATFORMS = ("macos-aarch64", "macos-x86_64", "windows-x86_64")
+
+
+def archive_name(target, edition):
+    # Older readers know these exact Online ZIP names and validate them in the ZIP comment.
+    require(edition in EDITIONS, "Unexpected edition")
+    return f"Rime-{'Offline-' if edition == 'offline' else ''}{target}.zip"
+
+
+def installer_name(target, edition):
+    require(target in PLATFORMS and edition in EDITIONS, "Unknown installer")
+    ext = "-Setup.exe" if target.startswith("windows-") else ".dmg"
+    return f"Rime-{edition.title()}-{target}{ext}"
+
+
 MAC_FILES = {"Rime.app/Contents/" + path for path in (
     "Info.plist", "MacOS/Rime", "Resources/Rime.icns", "_CodeSignature/CodeResources"
 )}
@@ -90,6 +101,10 @@ def verify_mac(image, source, arch, tag, temp):
         info = subprocess.check_output(["plutil", "-extract", "RimeReleaseTag", "raw",
                                         app / "Contents/Info.plist"], text=True)
         require(info.strip() == tag, "Incorrect bundle version")
+        if not tag.startswith("v0.1."):
+            edition = subprocess.check_output(["plutil", "-extract", "RimeEdition", "raw",
+                                               app / "Contents/Info.plist"], text=True).strip()
+            require(f"-{edition.title()}-" in image.name, "Wrong DMG edition")
         if arch == platform.machine():
             version = subprocess.check_output([binary, "--version"], timeout=20, text=True)
             require(version.strip() == f"Rime {tag}", "Wrong installed version")
@@ -137,6 +152,9 @@ def verify_windows(setup, source, tag):
         require(digest(app / "LICENSE.txt") == digest(source / "LICENSE"), "Missing license")
         result = subprocess.check_output([exe, "--version"], timeout=20, text=True)
         require(result.strip() == f"Rime {tag}", "Wrong installed version")
+        if not tag.startswith("v0.1."):
+            edition = subprocess.check_output([exe, "--edition"], timeout=20, text=True).strip()
+            require(f"-{edition.title()}-" in setup.name, "Wrong Windows edition")
         if lang == "en":
             marker.write_text("keep")
         print(f"Installed {tag} ({lang}), matching ZIP and registered in HKCU")
@@ -163,7 +181,7 @@ def windows(setup, source, tag, test):
     require(digest(lang) == "7d544b9bb1d142cfa11f2e5d3cc8abe2e55f8e066c5124e3772675aa236e1278",
             "Inno Setup translation checksum mismatch")
     run(compiler, "/Q", ROOT / "scripts/windows.iss", env=dict(os.environ,
-        RIME_PAYLOAD=str(source), RIME_APP_VERSION=tag[1:],
+        RIME_FLAVOR=setup.name.split("-")[1], RIME_PAYLOAD=str(source), RIME_APP_VERSION=tag[1:],
         RIME_FILE_VERSION=tag[1:].replace("-preview.", "."),
         RIME_SETUP_DIR=str(setup.parent), RIME_SETUP_NAME=setup.stem))
     if test:
@@ -172,7 +190,8 @@ def windows(setup, source, tag, test):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("target", choices=INSTALLERS)
+    parser.add_argument("target", choices=PLATFORMS)
+    parser.add_argument("--edition", choices=EDITIONS, default="online")
     parser.add_argument("--input", type=Path, default=ROOT / "target/preview")
     parser.add_argument("--output", type=Path, default=ROOT / "target/installers")
     parser.add_argument("--download-only", action="store_true")
@@ -180,13 +199,13 @@ def main():
     args = parser.parse_args()
     tag = os.environ.get("RIME_RELEASE_TAG", (ROOT / "crates/core/PREVIEW").read_text().strip())
     require(re.fullmatch(r"v[0-9]+\.[0-9]+\.[0-9]+-preview\.[1-9][0-9]*", tag), "Expected a Preview tag")
-    source = args.input / f"Rime-{args.target}.zip"
+    source = args.input / archive_name(args.target, args.edition)
     if args.download_only:
         return download(source, tag)
     args.output.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(dir=args.output.resolve()) as folder:
         temp = Path(folder)
-        staged = temp / INSTALLERS[args.target]
+        staged = temp / installer_name(args.target, args.edition)
         payload = temp / "payload"
         unpack(source, tag, payload)
         if args.target.startswith("macos-") and sys.platform == "darwin":

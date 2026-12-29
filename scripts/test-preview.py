@@ -56,17 +56,22 @@ class PreviewTests(unittest.TestCase):
                 item = bundle / name
                 item.parent.mkdir(parents=True, exist_ok=True)
                 item.write_bytes(b"fixture")
-            (bundle / "Info.plist").write_bytes(plistlib.dumps({"CFBundleShortVersionString": preview["VERSION"], "RimeReleaseTag": TAG}))
             with patch.dict(os.environ, CARGO_TARGET_DIR=temp, RIME_RELEASE_TAG=TAG):
                 writer = runpy.run_path(str(Path(__file__).with_name("package-preview.py")))
                 with self.assertRaisesRegex(ValueError, "GUI reader"):
                     writer["check_windows_app"](build / "rime.exe")
                 pe[-2] = 2
                 (build / "rime.exe").write_bytes(pe)
-                for os_name, machine in [("darwin", "arm64"), ("darwin", "x86_64"),
-                                         ("linux", "aarch64"), ("linux", "x86_64"), ("win32", "AMD64")]:
-                    with patch("sys.platform", os_name), patch("platform.machine", return_value=machine):
-                        writer["main"]()
+                for edition in preview["EDITIONS"]:
+                    os.environ["RIME_EDITION"] = edition
+                    (bundle / "Info.plist").write_bytes(plistlib.dumps({
+                        "CFBundleShortVersionString": preview["VERSION"], "RimeReleaseTag": TAG,
+                        "RimeEdition": edition,
+                    }))
+                    for os_name, machine in [("darwin", "arm64"), ("darwin", "x86_64"),
+                                             ("linux", "aarch64"), ("linux", "x86_64"), ("win32", "AMD64")]:
+                        with patch("sys.platform", os_name), patch("platform.machine", return_value=machine):
+                            writer["main"]()
             output = target / "preview"
             with self.assertRaisesRegex(SystemExit, "Incomplete"):
                 preview["validate_archives"](output, TAG)
@@ -110,11 +115,25 @@ class PreviewTests(unittest.TestCase):
             (Path(temp) / "build-tools" / "35.0.0").mkdir(parents=True)
             apk = Path(temp) / file
             with zipfile.ZipFile(apk, "w") as archive:
-                archive.writestr("lib/arm64-v8a/librime_bridge.so", f"{TAG} /R-Open-Source/Rime/releases")
+                archive.writestr("assets/Licenses.txt", preview["notices"]("online"))
+                archive.writestr("lib/arm64-v8a/librime_bridge.so", f"{TAG} /R-Open-Source/Rime/releases {file} rime:read")
             with patch("subprocess.check_output", side_effect=[cert, details, cert, details]):
                 preview["validate_apk"](apk, TAG)
                 with self.assertRaisesRegex(SystemExit, "wrong tag"):
                     preview["validate_apk"](apk, TAG[:-1] + "2")
+
+    def test_download_table_has_exactly_one_link_per_attachment(self):
+        for mobile in (False, True):
+            for services in (False, True):
+                notes = preview["release_notes"]("test/rime", TAG, mobile, services)
+                expected = set(preview["PACKAGES"]) | {"SHA256SUMS"}
+                if mobile:
+                    expected.update(preview["APKS"])
+                if services:
+                    expected.update(preview["SERVICE_FILES"])
+                self.assertEqual(notes.count(f"/releases/download/{TAG}/"), len(expected))
+                for name in expected:
+                    self.assertEqual(notes.count(f"/releases/download/{TAG}/{name})"), 1, name)
 
     def test_publication_preserves_preview_tag_and_commit(self):
         code = preview["publish"].__globals__
@@ -166,7 +185,8 @@ class PreviewTests(unittest.TestCase):
                         PREVIEW_TAG=TAG, GITHUB_REF_TYPE="branch"), \
              patch("subprocess.check_output", return_value="abc\n"), \
              patch.dict(globals_, validate_archives=lambda p, t: None):
-            for release in (metadata, dict(metadata, draft=False), dict(metadata, target_commitish="other")):
+            for release in (metadata, dict(metadata, draft=False), dict(metadata, target_commitish="other"),
+                            dict(metadata, assets=[{"name":"publisher.pub"}])):
                 def fake_api(path):
                     if "matching-refs" in path:
                         return []
