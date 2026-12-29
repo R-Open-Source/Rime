@@ -1,11 +1,11 @@
 #import <AppKit/AppKit.h>
 #import <Sparkle/Sparkle.h>
 
-// GPUI invokes application menu actions on the main thread. Do not initialize
-// the updater (or contact a feed) before an explicit request from the user.
-void rime_check_updates(void) {
+// This code is linked only for releases configured with a signed appcast.
+static SPUStandardUpdaterController *controller;
+
+void rime_start_updates(void) {
     NSCAssert(NSThread.isMainThread, @"Requires the AppKit thread");
-    static SPUStandardUpdaterController *controller;
     if (!controller) {
         controller = [[SPUStandardUpdaterController alloc] initWithStartingUpdater:NO
                                                                   updaterDelegate:nil
@@ -17,6 +17,10 @@ void rime_check_updates(void) {
             return;
         }
     }
+}
+
+void rime_check_updates(void) {
+    rime_start_updates();
     if (controller.updater.canCheckForUpdates) {
         [controller checkForUpdates:nil];
     }

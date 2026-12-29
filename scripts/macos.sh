@@ -42,6 +42,10 @@ if [[ -n "${RIME_BUILD_NUMBER:-}" ]]; then
     [[ "$RIME_BUILD_NUMBER" =~ ^[1-9][0-9]*$ ]] || { echo "Invalid build number" >&2; exit 2; }
     plutil -replace CFBundleVersion -string "$RIME_BUILD_NUMBER" "$plist"
 fi
+if [[ -z "$feed" ]]; then
+    version=$(plutil -extract CFBundleShortVersionString raw "$plist")
+    plutil -insert RimeReleaseTag -string "${RIME_RELEASE_TAG:-v${version}-preview.1}" "$plist"
+fi
 icons="$stage/Rime.iconset"
 mkdir "$icons"
 master=apps/ios/Rime/Assets.xcassets/AppIcon.appiconset/AppIcon.png
@@ -60,7 +64,8 @@ if [[ -n "$feed" ]]; then
     for field in SURequireSignedFeed SURequireFeedBundleIdentifier SUVerifyUpdateBeforeExtraction; do
         plutil -insert "$field" -bool YES "$plist"
     done
-    for field in SUEnableAutomaticChecks SUAllowsAutomaticUpdates SUAutomaticallyUpdate SUAllowsPackageUpdates SUAllowsKeyRotationBeforeExtraction; do
+    plutil -insert SUEnableAutomaticChecks -bool YES "$plist"
+    for field in SUAllowsAutomaticUpdates SUAutomaticallyUpdate SUAllowsPackageUpdates SUAllowsKeyRotationBeforeExtraction; do
         plutil -insert "$field" -bool NO "$plist"
     done
     framework="$app/Contents/Frameworks/Sparkle.framework"

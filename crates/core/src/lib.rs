@@ -8,6 +8,8 @@ pub use outline::Outline;
 mod pages;
 mod shelf;
 mod sync;
+#[cfg(not(target_os = "ios"))]
+pub mod updates;
 use anyhow::{Context, Result, ensure};
 pub use pages::{Layout, Page};
 use rusqlite::{Connection, OptionalExtension, params};

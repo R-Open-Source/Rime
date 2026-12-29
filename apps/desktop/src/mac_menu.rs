@@ -12,27 +12,44 @@ fn updates(_: &Updates, _: &mut App) {
     unsafe { rime_check_updates() }
 }
 
-#[cfg(not(rime_sparkle))]
-fn updates(_: &Updates, cx: &mut App) {
-    cx.open_url(concat!(env!("CARGO_PKG_REPOSITORY"), "/releases"));
-}
-
-pub(super) fn install(cx: &mut App) {
-    cx.on_action(updates);
+pub(super) fn install(cx: &mut App, reader: gpui::WeakEntity<super::Reader>) {
+    #[cfg(rime_sparkle)]
+    {
+        cx.on_action(updates);
+        unsafe extern "C" {
+            fn rime_start_updates();
+        }
+        // SAFETY: install is called on the AppKit thread after window creation.
+        unsafe { rime_start_updates() }
+    }
+    #[cfg(not(rime_sparkle))]
+    {
+        let window = reader.clone();
+        cx.on_action(move |_: &Updates, cx| {
+            window
+                .update(cx, |s, cx| {
+                    s.update_action(super::updates::Command::Open, cx)
+                })
+                .ok();
+        });
+    }
     cx.on_action(|_: &HideReader, cx| cx.hide());
     cx.on_action(|_: &HideOthers, cx| cx.hide_other_apps());
     cx.on_action(|_: &ShowAll, cx| cx.unhide_other_apps());
-    cx.on_action(|_: &QuitReader, cx| cx.quit());
+    cx.on_action(move |_: &QuitReader, cx| {
+        if !reader
+            .upgrade()
+            .is_some_and(|r| r.read(cx).updates.installing())
+        {
+            cx.quit();
+        }
+    });
     cx.bind_keys([
         KeyBinding::new("cmd-h", HideReader, None),
         KeyBinding::new("cmd-alt-h", HideOthers, None),
         KeyBinding::new("cmd-q", QuitReader, None),
     ]);
-    let update = if cfg!(rime_sparkle) {
-        "检查更新…"
-    } else {
-        "在 GitHub 查看发布版本…"
-    };
+    let update = "检查更新…";
     cx.set_menus([Menu::new("Rime").items([
         MenuItem::action(update, Updates),
         MenuItem::separator(),

@@ -7,6 +7,7 @@ mod pages;
 mod panels;
 mod reading;
 mod shelf;
+mod update;
 
 pub(super) const FOOTER_HEIGHT: f32 = 66.;
 const SIDE: f32 = 214.;
@@ -197,6 +198,7 @@ impl Render for Reader {
         if self.reading.is_none() {
             self.set_immersive(false, w);
         }
+        self.finish_upgrade(w, cx);
         self.advance_motion(w, cx);
         self.prepare_flow(w, cx);
         let content = if let Some(r) = self.reading.as_ref() {
@@ -227,7 +229,7 @@ impl Render for Reader {
                 d.font_family(".SystemUIFont")
             })
             .on_drop(cx.listener(|s, paths: &ExternalPaths, _, cx| {
-                if s.popup.is_none() && !s.editing_note() {
+                if s.popup.is_none() && !s.editing_note() && !s.updates.shown {
                     s.library(paths.paths().to_vec(), cx)
                 }
             }))
@@ -235,7 +237,21 @@ impl Render for Reader {
                 let key = event.keystroke.key.as_str();
                 let cmd = event.keystroke.modifiers.platform || event.keystroke.modifiers.control;
                 if cmd && key == "q" {
-                    cx.quit();
+                    if !s.updates.installing() {
+                        cx.quit();
+                    }
+                    return;
+                }
+                if s.updates.shown {
+                    if key == "escape" {
+                        s.update_action(updates::Command::Close, cx);
+                    }
+                    cx.stop_propagation();
+                    return;
+                }
+                if cmd && event.keystroke.modifiers.shift && key == "u" && !cfg!(rime_sparkle) {
+                    s.update_action(updates::Command::Open, cx);
+                    cx.stop_propagation();
                     return;
                 }
                 if s.tools.scrub.is_some() {
@@ -433,5 +449,16 @@ impl Render for Reader {
             .when_some(self.popup.as_ref(), |d, popup| {
                 d.child(self.book_popup(popup, p, w, cx))
             })
+            .when(
+                self.updates.banner
+                    && !self.updates.shown
+                    && self.reading.is_none()
+                    && self.popup.is_none()
+                    && !show_status
+                    && !self.compact_nav
+                    && self.sync.pending.is_none(),
+                |d| d.child(self.update_notice(p, cx)),
+            )
+            .when(self.updates.shown, |d| d.child(self.update_dialog(p, cx)))
     }
 }

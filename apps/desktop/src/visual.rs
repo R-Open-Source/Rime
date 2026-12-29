@@ -185,6 +185,7 @@ pub(super) fn run(dest: Option<PathBuf>) -> Result<()> {
             check_book_controls(&mut cx, window, &db, &id, dest.as_deref())?;
         }
     }
+    check_updates(&mut cx, tmp.path(), dest.as_deref())?;
     reading::check(&mut cx, tmp.path(), dest.as_deref())?;
     reading::narrow(&mut cx, tmp.path(), dest.as_deref())?;
     check_scrolling(&mut cx, window, &mut db, tmp.path(), dest.as_deref())
@@ -737,5 +738,130 @@ fn check_book_controls(
     window.update(cx, |s, w, cx| s.perform(Action::List(false), w, cx))?;
     paint(cx)?;
     println!("GPUI: more button, right click, IME, rename, cancel, trash and restore verified");
+    Ok(())
+}
+
+// Use real hit-testing for the modal backdrop and the controls that sit above
+// it. Normal UI tests are offline. A public release is optional for screenshots.
+fn check_updates(cx: &mut HeadlessAppContext, tmp: &Path, dest: Option<&Path>) -> Result<()> {
+    use rime_core::updates as feed;
+    use updates::Phase;
+    let version = if std::env::var_os("RIME_VISUAL_UPDATE").is_some() {
+        feed::check("v0.1.3-preview.1", true, feed::Target::desktop().unwrap())?
+    } else {
+        None
+    };
+    for (width, height, name) in [(1080., 760., "updates"), (320., 360., "narrow-updates")] {
+        let root = tmp.join(name);
+        let window = cx.open_window(size(px(width), px(height)), |w, app| {
+            app.new(|cx| {
+                let mut r = Reader::new(w, cx, root, Vec::new());
+                r.sync.config = None;
+                r.appearance.night = width < 500.;
+                r
+            })
+        })?;
+        let paint = |cx: &mut HeadlessAppContext| -> Result<()> {
+            for _ in 0..3 {
+                cx.run_until_parked();
+                cx.update_window(window.into(), |_, w, cx| {
+                    let _ = w.draw(cx);
+                })?;
+            }
+            Ok(())
+        };
+        let click =
+            |cx: &mut HeadlessAppContext, x: f32, y: f32, button: MouseButton| -> Result<()> {
+                cx.update_window(window.into(), |_, w, cx| {
+                    let position = point(px(x), px(y));
+                    w.simulate_mouse_move(position, cx);
+                    w.dispatch_event(
+                        MouseDownEvent {
+                            position,
+                            button,
+                            click_count: 1,
+                            first_mouse: false,
+                            modifiers: Default::default(),
+                        }
+                        .to_platform_input(),
+                        cx,
+                    );
+                    w.dispatch_event(
+                        MouseUpEvent {
+                            position,
+                            button,
+                            click_count: 1,
+                            modifiers: Default::default(),
+                        }
+                        .to_platform_input(),
+                        cx,
+                    );
+                })?;
+                paint(cx)
+            };
+        let key = |cx: &mut HeadlessAppContext, text: &'static str| -> Result<()> {
+            cx.update_window(window.into(), |_, w, cx| {
+                w.dispatch_event(
+                    KeyDownEvent {
+                        keystroke: Keystroke::parse(text).unwrap(),
+                        is_held: false,
+                        prefer_character_input: false,
+                    }
+                    .to_platform_input(),
+                    cx,
+                );
+            })?;
+            paint(cx)
+        };
+
+        paint(cx)?;
+        if width > 500. {
+            click(cx, 147., 28., MouseButton::Left)?;
+        } else {
+            key(cx, "ctrl-shift-u")?;
+        }
+        window.read_with(cx, |s, _| {
+            assert!(
+                s.updates.shown,
+                "update settings did not open at width {width}"
+            );
+            assert_eq!(s.updates.phase, Phase::Current);
+        })?;
+        if let Some(dir) = dest {
+            cx.capture_screenshot(window.into())?
+                .save(dir.join(format!("{name}.png")))?;
+        }
+        if width > 500. {
+            click(cx, 540., 380., MouseButton::Left)?;
+            window.read_with(cx, |s, _| {
+                assert!(s.updates.shown, "a click inside the update card closed it");
+                assert!(
+                    s.updates.prefs.background,
+                    "the download switch did not receive the click"
+                );
+            })?;
+            click(cx, 20., 100., MouseButton::Left)?;
+            window.read_with(cx, |s, _| assert!(!s.updates.shown))?;
+            key(cx, "ctrl-shift-u")?;
+        }
+        if let Some(update) = &version {
+            for (phase, suffix) in [(Phase::Available, "offer"), (Phase::Ready, "restart")] {
+                window.update(cx, |s, _, cx| {
+                    s.updates.candidate = Some(update.clone());
+                    s.updates.phase = phase;
+                    s.updates.prefs.background = false;
+                    cx.notify();
+                })?;
+                paint(cx)?;
+                if let Some(dir) = dest {
+                    cx.capture_screenshot(window.into())?
+                        .save(dir.join(format!("{name}-{suffix}.png")))?;
+                }
+            }
+        }
+        key(cx, "escape")?;
+        window.read_with(cx, |s, _| assert!(!s.updates.shown))?;
+        println!("{name}: update controls OK");
+    }
     Ok(())
 }

@@ -151,13 +151,15 @@ impl Reader {
             .child(side_surface(p, p.window))
             .child(drag_region().h(px(56.)))
             .px(px(13.))
-            .child(row().h(px(56.)).flex_none().justify_end().child(tool(
-                "panel",
-                Action::Sidebar,
-                false,
-                p,
-                cx,
-            )))
+            .child(
+                row()
+                    .h(px(56.))
+                    .flex_none()
+                    .gap(px(6.))
+                    .justify_end()
+                    .when(!cfg!(rime_sparkle), |d| d.child(self.updater_button(p, cx)))
+                    .child(tool("panel", Action::Sidebar, false, p, cx)),
+            )
             .child(
                 title("资料库", 12., p.faint)
                     .mt(px(11.))

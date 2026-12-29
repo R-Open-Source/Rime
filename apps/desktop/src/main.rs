@@ -26,6 +26,7 @@ mod search;
 mod sync;
 mod tools;
 mod ui;
+mod updates;
 #[cfg(feature = "visual-tests")]
 mod visual;
 
@@ -66,6 +67,7 @@ enum Action {
     ShelfPage(usize),
     Tool(Tool),
     Dismiss,
+    Update(updates::Command),
     Reverse,
     Sync,
     Disconnect,
@@ -87,6 +89,7 @@ struct Reader {
     compact_nav: bool,
     shelf_page: usize,
     sync: sync::Connection,
+    updates: updates::Updater,
     root: PathBuf,
     focus: FocusHandle,
     books: Vec<Book>,
@@ -123,6 +126,7 @@ impl Reader {
             hovered: None,
             art: Default::default(),
             appearance: appearance::Appearance::load(&root),
+            updates: updates::Updater::load(&root),
             tools: Default::default(),
             motion: Default::default(),
             viewport: window.viewport_size(),
@@ -152,6 +156,7 @@ impl Reader {
         // Never change the current chapter or disrupt a title being edited.
         cx.observe_window_activation(window, |s, window, cx| {
             if window.is_window_active()
+                && !s.updates.shown
                 && s.reading.is_none()
                 && s.popup.is_none()
                 && !s.busy
@@ -171,6 +176,12 @@ impl Reader {
             })
         })
         .detach();
+        #[cfg(target_os = "macos")]
+        if !cx.is_test() {
+            let reader = cx.weak_entity();
+            mac_menu::install(cx, reader);
+        }
+        r.start_updater(window, cx);
         r.library(paths, cx);
         r
     }
@@ -375,7 +386,11 @@ impl Reader {
         );
     }
     fn perform(&mut self, action: Action, window: &mut Window, cx: &mut Context<Self>) {
-        if self.busy {
+        if let Action::Update(cmd) = action {
+            self.update_action(cmd, cx);
+            return;
+        }
+        if self.busy || self.updates.shown {
             return;
         }
         let root = self.root.clone();
@@ -620,8 +635,6 @@ fn main() -> Result<()> {
         .context("未找到数据目录")?;
     let paths = std::env::args_os().skip(1).map(PathBuf::from).collect();
     application().run(move |cx: &mut App| {
-        #[cfg(target_os = "macos")]
-        mac_menu::install(cx);
         cx.on_window_closed(|cx, _| {
             if cx.windows().is_empty() {
                 cx.quit()

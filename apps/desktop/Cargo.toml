@@ -7,7 +7,7 @@ authors.workspace = true
 repository.workspace = true
 
 [features]
-visual-tests = ["gpui_platform/test-support", "dep:zip"]
+visual-tests = ["gpui_platform/test-support"]
 
 [dependencies]
 anyhow.workspace = true
@@ -21,7 +21,10 @@ serde.workspace = true
 serde_json.workspace = true
 percent-encoding = "2"
 unicode-segmentation = "1"
-zip = { version = "9", default-features = false, optional = true }
+zip = { version = "9", default-features = false, features = ["deflate-flate2-zlib-rs"] }
+
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
 
 [build-dependencies]
 cc = "1"

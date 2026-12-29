@@ -5169,7 +5169,7 @@ dependencies = [
 
 [[package]]
 name = "rime"
-version = "0.1.4"
+version = "0.1.5"
 dependencies = [
  "anyhow",
  "cc",
@@ -5178,6 +5178,7 @@ dependencies = [
  "gpui",
  "gpui_platform",
  "image",
+ "libc",
  "percent-encoding",
  "rime-core",
  "serde",
@@ -5189,7 +5190,7 @@ dependencies = [
 
 [[package]]
 name = "rime-bridge"
-version = "0.1.4"
+version = "0.1.5"
 dependencies = [
  "rime-core",
  "serde_json",
@@ -5199,7 +5200,7 @@ dependencies = [
 
 [[package]]
 name = "rime-core"
-version = "0.1.4"
+version = "0.1.5"
 dependencies = [
  "alphanumeric-sort",
  "anyhow",
@@ -5224,7 +5225,7 @@ dependencies = [
 
 [[package]]
 name = "rime-protocol"
-version = "0.1.4"
+version = "0.1.5"
 dependencies = [
  "anyhow",
  "serde",
@@ -5234,7 +5235,7 @@ dependencies = [
 
 [[package]]
 name = "rime-server"
-version = "0.1.4"
+version = "0.1.5"
 dependencies = [
  "anyhow",
  "axum",

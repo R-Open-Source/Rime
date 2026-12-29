@@ -23,6 +23,9 @@ pub(super) struct Connection {
     since: Option<std::time::Instant>,
 }
 impl Connection {
+    pub fn active(&self) -> bool {
+        self.active
+    }
     pub fn connected_and_idle(&self) -> bool {
         self.config.is_some() && !self.active
     }
@@ -116,6 +119,9 @@ impl Reader {
         .detach();
     }
     pub(super) fn synchronize(&mut self, cx: &mut Context<Self>) {
+        if self.updates.installing() {
+            return;
+        }
         let Some(cfg) = self.sync.config.clone() else {
             return;
         };
