@@ -33,30 +33,69 @@ class ReaderJourney {
         compose.waitUntil(10000) { compose.onAllNodesWithText(text).fetchSemanticsNodes().isNotEmpty() }
         compose.onNodeWithText(text).performClick()
     }
+    private val arguments get() = InstrumentationRegistry.getArguments()
+    private val screenshots get() = arguments.getString("screenshots") == "yes"
+
     private fun capture(name: String, dialog: Boolean = false) {
-        if (InstrumentationRegistry.getArguments().getString("screenshots") != "yes") return
+        if (!screenshots) return
         val root = if (dialog) compose.onNode(isDialog()) else compose.onRoot()
         val screenshot = root.captureToImage().asAndroidBitmap()
-        File(context.cacheDir, "test-$name.png").outputStream().use {
+        File(context.cacheDir, "test-${BuildConfig.FLAVOR}-$name.png").outputStream().use {
             screenshot.compress(Bitmap.CompressFormat.PNG, 100, it)
         }
     }
 
-    // Run the UI journey on an empty, disposable emulator.
-    @Test
-    fun readAndReopen() {
-        waitFor("把想读的书带进来")
-        compose.onNodeWithText("末班渡船").assertDoesNotExist()
-        capture("empty")
+    private fun checkEdition() {
         if (BuildConfig.FLAVOR == "online") {
             exact("登录")
             waitFor("账号入口")
+            compose.onNodeWithText("开启同步").assertDoesNotExist()
+            capture("account")
             exact("返回书架")
         } else {
             compose.onNodeWithText("登录").assertDoesNotExist()
             compose.onNodeWithText("同步").assertDoesNotExist()
         }
         compose.onNodeWithText("更新").assertExists()
+        if (screenshots) {
+            exact("更新")
+            val edition = if (BuildConfig.FLAVOR == "online") "Online" else "Offline"
+            waitFor("$edition · v${BuildConfig.VERSION_NAME}")
+            waitFor("每天自动检查")
+            capture("updates", dialog = true)
+            exact("关闭")
+        }
+    }
+
+    // The CI runner installs the other flavor over a completed journey.
+    // Do not import or re-create any data during either in-place switch.
+    private fun verifyExistingShelf() {
+        waitFor("晚班渡船")
+        checkEdition()
+        waitFor("晚班渡船")
+        val book = compose.runOnIdle {
+            ViewModelProvider(compose.activity)[ReaderViewModel::class.java].state.value.books.single()
+        }
+        assertEquals(arguments.getString("originalDigest"), book.id)
+        assertEquals("晚班渡船", book.title)
+        assertEquals(3, book.position.number)
+        assertEquals(1, book.marks)
+        assertFalse(book.trashed || book.cloudOnly)
+        capture("retained")
+        compose.onNodeWithTag("book-${book.id}").performClick()
+        waitFor("靠岸")
+        waitFor("明年春天")
+        waitFor("已标")
+        capture("resumed")
+    }
+
+    @Test
+    fun readAndReopen() {
+        if (arguments.getString("verifyInstalledShelf") == "yes") return verifyExistingShelf()
+        waitFor("把想读的书带进来")
+        compose.onNodeWithText("末班渡船").assertDoesNotExist()
+        capture("empty")
+        checkEdition()
         val input = File(context.cacheDir, "末班渡船.txt")
         try {
             val assets = InstrumentationRegistry.getInstrumentation().context.assets

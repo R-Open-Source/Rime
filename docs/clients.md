@@ -51,6 +51,8 @@ pico-cli emulator list
 ./scripts/gradle.sh psp :app:testOnlineDebugUnitTest :app:testOfflineDebugUnitTest
 ~~~
 
+[Android 验证任务](../.github/workflows/android.yml)还会在同一个临时模拟器上按 Online → Offline → Online 顺序覆盖安装。首次安装时导入测试文稿、改名、读至第三章、添加书签并执行删除和恢复。随后两次安装均不重新导入，检查原件标识、书名、章节、书签、账号入口及软件更新面板。测试界面截图保存在任务的 `Android-editions` 产物中，保留 3 天。
+
 ## iPhone 和 iPad
 
 工程支持 iOS 17 及以上，需要完整的 Xcode 和 iOS SDK。真机使用 ARM64。模拟器按主机架构生成静态库，Intel Mac 请把下方的 `aarch64-apple-ios-sim` 换成 `x86_64-apple-ios`。
