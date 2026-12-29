@@ -5,8 +5,13 @@ on:
       apple_runner:
         description: macOS runner image for archive and simulator tests
         type: choice
-        options: [macos-26, macos-15, macos-15-intel]
+        options: [macos-26, macos-26-intel, macos-15, macos-15-intel]
         default: macos-26
+      simulator_runtime:
+        description: iOS simulator runtime (18 requires a host with iOS 18 installed)
+        type: choice
+        options: [latest, '18']
+        default: latest
 permissions:
   contents: read
 
@@ -19,9 +24,10 @@ jobs:
         edition: [offline, online]
     env:
       RIME_EDITION: ${{ matrix.edition }}
+      RIME_SIMULATOR_RUNTIME: ${{ inputs.simulator_runtime || 'latest' }}
     runs-on: ${{ inputs.apple_runner || 'macos-26' }}
     # Intel simulators need more time to boot, run both devices and reinstall.
-    timeout-minutes: ${{ inputs.apple_runner == 'macos-15-intel' && 85 || 45 }}
+    timeout-minutes: ${{ endsWith(inputs.apple_runner, '-intel') && 85 || 45 }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -58,9 +64,7 @@ jobs:
         if: ${{ !cancelled() && steps.iphone.outcome == 'failure' }}
         with:
           name: iphone-checkpoint-${{ matrix.edition }}
-          path: |
-            ${{ runner.temp }}/iphone-checkpoint.txt
-            ${{ runner.temp }}/iphone-stall.txt
+          path: ${{ runner.temp }}/iphone-checkpoint.txt
           if-no-files-found: ignore
           retention-days: 2
       - name: Verify reading, restart and upgrade on iPad
