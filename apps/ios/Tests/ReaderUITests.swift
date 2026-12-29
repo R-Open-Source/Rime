@@ -31,6 +31,13 @@ final class ReaderUITests: XCTestCase {
         waitForTapTarget(shelfAction, name: "书架", timeout: 60)
         if shelfAction.identifier == "import-first" {
             XCTAssertFalse(app.buttons["resume"].exists)
+            #if RIME_OFFLINE
+            XCTAssertFalse(app.buttons["connect"].exists)
+            #else
+            tap("connect", in: app)
+            XCTAssertTrue(app.textFields["reign-issuer"].waitForExistence(timeout: 8))
+            tap("reign-done", in: app)
+            #endif
             tap("about", in: app)
             tap("about-done", in: app)
             waitForTapTarget(app.buttons["import-first"], name: "选择文件")

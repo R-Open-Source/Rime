@@ -80,7 +80,9 @@ impl Reader {
         let geometry = field.geometry.clone();
         let focus = self.focus.clone();
         let entity = cx.entity();
-        let id = if self.renaming() {
+        let id = if self.account_open() {
+            "issuer-input"
+        } else if self.renaming() {
             "rename-input"
         } else {
             "search-input"
@@ -342,7 +344,12 @@ impl Reader {
                         .child(
                             label(
                                 if rename {
-                                    "书名会随书库同步，原文件名不变".into()
+                                    if cfg!(feature = "online") {
+                                        "开启同步后，书名会同步到其他设备"
+                                    } else {
+                                        "只修改书架显示的书名，原文件名不变"
+                                    }
+                                    .into()
                                 } else {
                                     book.title.clone()
                                 },
@@ -422,7 +429,11 @@ impl Reader {
                     ),
             );
         } else {
-            let message = "同步后，所有设备都会将这本书移至“最近删除”。书签和阅读进度会保留，可随时恢复。不会删除导入时选择的源文件。";
+            let message = if cfg!(feature = "online") {
+                "开启同步后，其他设备也会将这本书移至「最近删除」。可随时恢复，书签、进度和原文件都会保留。"
+            } else {
+                "可在「最近删除」中恢复这本书。书签、阅读进度和原文件都会保留。"
+            };
             card = card.child(label(message, 14., p.muted).line_height(px(23.)));
         }
         let enabled = !rename || self.rename_valid();

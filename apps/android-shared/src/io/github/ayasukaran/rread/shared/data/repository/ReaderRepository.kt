@@ -10,11 +10,7 @@ import java.io.File
 import java.io.InputStream
 import java.nio.file.Files
 import org.json.JSONArray
-import org.json.JSONObject
 import uniffi.rime_bridge.MobileLibrary
-
-// Intentionally not a data class. Never put the token in display state or logs.
-class Connection(val server: String, val token: String)
 
 interface ReaderRepository : AutoCloseable {
     fun list(): List<Book>
@@ -24,13 +20,12 @@ interface ReaderRepository : AutoCloseable {
     fun read(book: Book, at: Anchor?, layout: Layout, previous: Reading?): Reading
     fun toggle(reading: Reading): List<Entry>
     fun resolve(book: Book, local: Boolean)
-    fun config(uri: Uri): Connection
-    fun sync(connection: Connection, book: Book?): String
+    val db: MobileLibrary
     fun cover(book: Book): Bitmap?
 }
 
 class RustBooks(private val context: Context) : ReaderRepository {
-    private val db = MobileLibrary(File(context.noBackupFilesDir, "library").absolutePath)
+    override val db = MobileLibrary(File(context.noBackupFilesDir, "library").absolutePath)
     private val resolver = context.contentResolver
     override fun list() = Book.parse(db.listShelf())
     override fun rename(book: Book, title: String) = db.renameBook(book.id, title)
@@ -89,41 +84,6 @@ class RustBooks(private val context: Context) : ReaderRepository {
     }
 
     override fun resolve(book: Book, local: Boolean) = db.resolve(book.id, local)
-
-    override fun config(uri: Uri): Connection {
-        val buffer = ByteArray(16385)
-        var used = 0
-        stream(uri).use { input ->
-            while (used < buffer.size) {
-                val n = input.read(buffer, used, buffer.size - used)
-                if (n < 0) break
-                used += n
-            }
-        }
-        require(used < buffer.size) { "请使用不超过 16 KiB 的同步配置" }
-        val data = runCatching { JSONObject(String(buffer, 0, used, Charsets.UTF_8)) }
-            .getOrElse { error("同步配置应为含有 server 和 token 的 JSON") }
-        val server = data.optString("server")
-        val url = Uri.parse(server)
-        require(server.length in 1..260 && server.none(Char::isISOControl) && !url.host.isNullOrEmpty() &&
-            url.userInfo == null && url.fragment == null && url.query == null &&
-            (url.scheme == "https" || url.scheme == "http" && url.host in listOf("127.0.0.1", "localhost", "[::1]"))
-        ) { "请填写有效的 HTTPS 服务地址" }
-        val token = data.optString("token")
-        require(token.length >= 32 && token.all { it.code in 33..126 }) { "同步令牌格式无效" }
-        return Connection(server, token)
-    }
-
-    override fun sync(connection: Connection, book: Book?): String {
-        if (book != null) {
-            db.sendReading(connection.server, connection.token, book.id)
-            return "阅读记录已同步"
-        }
-        val report = JSONObject(db.syncLibrary(connection.server, connection.token))
-        if (report.optInt("shelf_conflicts") > 0) return "书名或删除状态已在其他设备更新，已保留服务器上的修改"
-        return if (report.getInt("conflicts") > 0) "有两处进度，请打开书籍选择"
-        else "已同步 · 上传 ${report.getInt("uploaded")} 本，下载 ${report.getInt("downloaded")} 本"
-    }
 
     override fun cover(book: Book): Bitmap? {
         if (book.format == "txt") return null

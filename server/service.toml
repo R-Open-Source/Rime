@@ -1,0 +1,130 @@
+manifest_version = 1
+app_id = "rime"
+service_id = "rime"
+name = "Rime 书库同步"
+release = "0.2.0-preview.1"
+min_reign = "0.3.0-pre.1"
+kind = "service"
+route_major = 1
+api_major = 1
+storage = "service"
+data_version = 1
+isolation = "personal"
+
+[[capabilities]]
+id = "read"
+label = "读取个人书库的书籍原件、书架、进度、书签和笔记"
+
+[[capabilities]]
+id = "write"
+label = "上传原件，更新书架、进度、书签和笔记，移入最近删除或恢复"
+
+[[operations]]
+name = "catalog.list"
+mode = "unary"
+codec = "json"
+protection = "transport"
+scope = "rime:read"
+request_max = 512
+response_max = 524288
+deadline_ms = 60000
+retry = "safe"
+
+[[operations]]
+name = "book.begin"
+mode = "unary"
+codec = "json"
+protection = "transport"
+scope = "rime:write"
+request_max = 8192
+response_max = 512
+deadline_ms = 60000
+retry = "never"
+
+[[operations]]
+name = "block.put"
+mode = "unary"
+codec = "bytes"
+protection = "transport"
+scope = "rime:write"
+request_max = 1052672
+response_max = 512
+deadline_ms = 60000
+retry = "never"
+
+[[operations]]
+name = "block.get"
+mode = "unary"
+codec = "bytes"
+protection = "transport"
+scope = "rime:read"
+request_max = 512
+response_max = 1052672
+deadline_ms = 60000
+retry = "safe"
+
+[[operations]]
+name = "shelf.edit"
+mode = "unary"
+codec = "json"
+protection = "transport"
+scope = "rime:write"
+request_max = 8192
+response_max = 8192
+deadline_ms = 60000
+retry = "never"
+
+[[operations]]
+name = "progress.put"
+mode = "unary"
+codec = "json"
+protection = "transport"
+scope = "rime:write"
+request_max = 2048
+response_max = 1024
+deadline_ms = 60000
+retry = "never"
+
+[[operations]]
+name = "marks.list"
+mode = "unary"
+codec = "json"
+protection = "transport"
+scope = "rime:read"
+request_max = 512
+response_max = 262144
+deadline_ms = 60000
+retry = "safe"
+
+[[operations]]
+name = "marks.put"
+mode = "unary"
+codec = "json"
+protection = "transport"
+scope = "rime:write"
+request_max = 262144
+response_max = 128
+deadline_ms = 60000
+retry = "never"
+
+[[operations]]
+name = "notes.list"
+mode = "unary"
+codec = "json"
+protection = "transport"
+scope = "rime:read"
+request_max = 512
+response_max = 1572864
+deadline_ms = 60000
+retry = "safe"
+
+[[operations]]
+name = "notes.put"
+mode = "unary"
+codec = "json"
+protection = "transport"
+scope = "rime:write"
+request_max = 1572864
+response_max = 128
+deadline_ms = 60000
+retry = "never"

@@ -1,0 +1,159 @@
+"""Run real OAuth, Route and library transfers against a disposable local Reign."""
+import contextlib
+import http.client
+import json
+import os
+from pathlib import Path
+import platform
+import secrets
+import subprocess
+import sys
+import tempfile
+import time
+from urllib.parse import urlsplit, parse_qs, urlencode
+
+ROOT = Path(__file__).resolve().parents[1]
+REIGN = Path(os.environ.get("REIGN_SOURCE", ROOT.parent / "Reign")).resolve()
+BIN = Path(os.environ.get("REIGN_BIN", REIGN / "target/debug")).resolve()
+TARGET = Path(os.environ.get("CARGO_TARGET_DIR", ROOT / "target")).resolve()
+sys.dont_write_bytecode = True
+sys.path.insert(0, str(REIGN / "tests"))
+import e2e
+import portal
+from services import HOME, free_port, import_file, wait_for
+
+
+@contextlib.contextmanager
+def running(command, **kwargs):
+    proc = subprocess.Popen(command, **kwargs)
+    try:
+        yield proc
+    finally:
+        if proc.poll() is None:
+            proc.terminate()
+            try:
+                proc.wait(timeout=12)
+            except subprocess.TimeoutExpired:
+                proc.kill()
+                proc.wait()
+
+
+def package(tmp):
+    pack = BIN / "reign-pack"
+    key = tmp / "local-test.pk8"
+    platform_id = {"Darwin":"macos", "Linux":"linux"}[platform.system()]
+    arch = {"aarch64":"arm64","arm64":"arm64","x86_64":"amd64"}[platform.machine()]
+    name = f"{platform_id}-{arch}"
+    if "RIME_TEST_PACKAGE" in os.environ:
+        path = Path(os.environ["RIME_TEST_PACKAGE"])
+        return path.with_name("publisher.pub").read_text().strip(), path.read_bytes()
+    public = subprocess.check_output([pack, "keygen", "--key", key], text=True).strip()
+    path = tmp / "local-test.reign"
+    program = os.environ.get("RIME_TEST_SERVICE", TARGET / "debug/rime-server")
+    subprocess.run([pack, "pack", "--key", key, "--dir", ROOT/"server", "--target",
+                    name, "--binary", program, "--out", path], check=True)
+    key.unlink()
+    return public, path.read_bytes()
+
+
+@contextlib.contextmanager
+def instance(tmp, publisher):
+    port = free_port()
+    origin = f"http://localhost:{port}"
+    env = {k:v for k,v in os.environ.items() if not k.startswith(("REIGN_", "RIME_", "RREAD_"))}
+    portal.configure(env, port)
+    env["REIGN_ROUTE_PORT"] = str(port)
+    (tmp / "plugins").mkdir()
+    (tmp / "reign.toml").write_text(
+        f'issuer = "{origin}"\nbind = "127.0.0.1:{port}"\n'
+        'database = "data/reign.sqlite3"\nmodule_dir = "plugins"\n'
+        'route_bind = "127.0.0.1:0"\nservice_bind = "127.0.0.1:0"\n'
+        f'publishers = ["{publisher}"]\n')
+    password = secrets.token_urlsafe(25)
+    reign = BIN / "reign"
+    subprocess.run([reign, "init"], text=True, input=password+"\n", cwd=tmp,
+                   env=env, stdout=subprocess.DEVNULL, check=True, timeout=30)
+    profile = tmp / "test.portal"
+    with os.fdopen(os.open(profile, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600), "wb") as dest:
+        subprocess.run([reign, "portal-create", "rime-test", "--management",
+                        "--address", env["REIGN_ROUTE_BIND"]], env=env, cwd=tmp, stdout=dest, check=True)
+    with running([reign,"serve"], cwd=tmp, env=env) as server:
+        for _ in range(120):
+            assert server.poll() is None
+            if not subprocess.run([reign,"health"], cwd=tmp, env=env, capture_output=True, timeout=4).returncode:
+                break
+            time.sleep(0.1)
+        else:
+            raise TimeoutError("Reign readiness")
+        with running([BIN/"reign-portal", "--profile", profile], cwd=tmp, env=env) as adapter:
+            admin = e2e.Browser(origin)
+            for _ in range(100):
+                assert adapter.poll() is None
+                try:
+                    discovery = admin.call("/.well-known/oauth-authorization-server")
+                    assert discovery["issuer"] == origin and discovery["route_dial_address"] == env["REIGN_ROUTE_BIND"]
+                    break
+                except ConnectionError:
+                    time.sleep(0.1)
+            else:
+                raise TimeoutError("Reign portal readiness")
+            yield admin, admin.login("admin", password)
+
+
+def authorize(browser, url, code):
+    prompt = urlsplit(url)
+    assert f"{prompt.scheme}://{prompt.netloc}" == browser.origin
+    if code:
+        assert prompt.path == "/device"
+        fields = e2e.Inputs(browser.call("/device?"+urlencode({"user_code":code}))).values
+        browser.call("/device", dict(fields,decision="allow"))
+        return
+    query = parse_qs(prompt.query)
+    assert prompt.path == "/oauth/authorize" and query["code_challenge_method"] == ["S256"]
+    assert sorted(query["scope"][0].split()) == ["offline_access","profile","rime:read","rime:write"]
+    fields = e2e.Inputs(browser.call(prompt.path+"?"+prompt.query)).values
+    callback = urlsplit(browser.call(prompt.path,dict(fields,decision="allow"),303))
+    assert callback.hostname == "127.0.0.1" and callback.path == "/auth/callback"
+    assert callback.port and callback._replace(query="").geturl() == query["redirect_uri"][0]
+    with contextlib.closing(http.client.HTTPConnection(callback.hostname,callback.port,timeout=30)) as client:
+        client.request("GET", callback.path+"?"+callback.query)
+        assert client.getresponse().status == 200
+
+
+def check(tmp):
+    publisher, payload = package(tmp)
+    with instance(tmp, publisher) as (admin, csrf):
+        import_file(admin, csrf, payload[:-1]+bytes([payload[-1]^1]), status=400)
+        ticket = import_file(admin, csrf, payload)
+        fields = e2e.Inputs(admin.call(f"{HOME}?preview={ticket}")).values
+        assert fields["service"] == "rime"
+        admin.call(HOME + "/action", dict(fields,action="install"), 303)
+        wait_for(admin, lambda html: "运行中" in html)
+        print("Verified signature rejection, installation and Route registration", flush=True)
+        password = secrets.token_urlsafe(25)
+        admin.call("/admin/users", dict(username="member",password=password,
+                   display_name="Member",role="member",csrf=csrf),303)
+        member = e2e.Browser(admin.origin)
+        member.login("member", password)
+        env = dict(os.environ, RIME_TEST_PORTAL=admin.origin, RIME_TEST_DIR=str(tmp))
+        cmd = ["cargo", "test", "--locked", "-p", "rime-core", "--lib", "--features", "online",
+               "reign::integration::sync_across_devices", "--", "--ignored", "--nocapture"]
+        with running(cmd, cwd=ROOT, env=env) as test:
+            deadline = time.monotonic()+240
+            count = 0
+            pending = tmp / "pending.json"
+            while test.poll() is None:
+                if time.monotonic() > deadline:
+                    raise TimeoutError("Rime Reign integration")
+                if pending.exists():
+                    who, url, code = json.loads(pending.read_text())
+                    pending.unlink()
+                    authorize({"admin":admin,"member":member}[who],url,code)
+                    count += 1
+                time.sleep(0.05)
+            assert test.returncode == 0 and count == 4, "Failed or incomplete Reign exercise"
+
+
+if __name__ == "__main__":
+    with tempfile.TemporaryDirectory(prefix="rime-test-") as tmp:
+        check(Path(tmp))

@@ -19,10 +19,7 @@ class ReaderViewModel(private val repo: ReaderRepository, app: Context) : ViewMo
     val state = mutable.asStateFlow()
     private val current get() = mutable.value
     private var layout = Layout()
-    private var pending: Connection? = null
-    private var connection: Connection? = null
-    private var delayed: Job? = null
-    private var again = false
+    internal val account = AccountController(viewModelScope, repo, mutable)
     private var resized = false
     private val previews = object : LruCache<String, Bitmap>(8 * 1024 * 1024) {
         override fun sizeOf(key: String, value: Bitmap) = value.allocationByteCount
@@ -79,7 +76,7 @@ class ReaderViewModel(private val repo: ReaderRepository, app: Context) : ViewMo
         work({ repo.setTrashed(book, trash); repo.list() }) { books ->
             val status = when {
                 trash -> "已移至最近删除"
-                book.cloudOnly -> "已请求恢复，连接原同步服务器后下载"
+                book.cloudOnly -> "请在已连接的 Online 版恢复原书"
                 else -> "已恢复到书架"
             }
             mutable.update {
@@ -100,57 +97,7 @@ class ReaderViewModel(private val repo: ReaderRepository, app: Context) : ViewMo
         }
     }
 
-    private fun schedule() {
-        if (connection == null) return
-        delayed?.cancel()
-        delayed = viewModelScope.launch {
-            if (current.reading != null) delay(1400)
-            synchronize()
-        }
-    }
-
-    private fun synchronize() {
-        val active = connection ?: return
-        if (current.syncing) {
-            again = true
-            return
-        }
-        val book = current.reading?.book
-        mutable.update { it.copy(syncing = true) }
-        viewModelScope.launch {
-            try {
-                val (message, books) = withContext(Dispatchers.IO) {
-                    repo.sync(active, book) to repo.list()
-                }
-                mutable.update { state ->
-                    // A local edit may have finished while the network task was reading
-                    // the old shelf. Let the queued sync publish the refreshed list.
-                    if (state.busy || again) return@update state
-                    val reading = state.reading?.let { r ->
-                        books.firstOrNull { it.id == r.book.id }?.let { r.copy(book = it) } ?: r
-                    }
-                    val undo = state.recentlyRemoved?.takeIf { last ->
-                        books.any { it.id == last.id && it.trashed }
-                    }
-                    val restored = state.filter == Filter.Trash && state.books.any { it.cloudOnly } &&
-                        books.none { it.trashed }
-                    state.copy(books = books, reading = reading, recentlyRemoved = undo,
-                        filter = if (restored) Filter.All else state.filter,
-                        message = if (book == null && undo == null) message else state.message)
-                }
-            } catch (cancel: CancellationException) {
-                throw cancel
-            } catch (error: Exception) {
-                mutable.update { it.copy(message = "待同步 · ${describe(error)}") }
-            } finally {
-                mutable.update { it.copy(syncing = false) }
-                if (again) {
-                    again = false
-                    synchronize()
-                }
-            }
-        }
-    }
+    private fun schedule() = account.schedule()
 
     suspend fun artwork(book: Book): Bitmap? = withContext(Dispatchers.IO) {
         previews.get(book.id) ?: runCatching { repo.cover(book) }.getOrNull()?.also {
@@ -162,7 +109,7 @@ class ReaderViewModel(private val repo: ReaderRepository, app: Context) : ViewMo
         val reading = current.reading
         when (event) {
             Event.Back -> when {
-                pending != null -> dispatch(Event.Confirm(false))
+                current.accountOpen -> account.dismiss()
                 current.panel -> mutable.update { it.copy(panel = false) }
                 reading != null -> home()
             }
@@ -175,23 +122,8 @@ class ReaderViewModel(private val repo: ReaderRepository, app: Context) : ViewMo
                     schedule()
                 }
             }
-            Event.Sync -> synchronize()
-            Event.Disconnect -> if (!current.syncing) {
-                delayed?.cancel()
-                connection = null
-                mutable.update { it.copy(connected = false, message = "", recentlyRemoved = null) }
-            }
-            is Event.Selected -> if (!event.config) add { repo.importBook(event.uri) }
-                else work({ repo.config(event.uri) }) { config ->
-                    pending = config
-                    mutable.update { it.copy(pendingServer = config.server) }
-                }
-            is Event.Confirm -> {
-                if (event.send) connection = pending
-                pending = null
-                mutable.update { it.copy(pendingServer = null, connected = connection != null) }
-                if (event.send) synchronize()
-            }
+            Event.Sync -> account.synchronize()
+            is Event.Selected -> add { repo.importBook(event.uri) }
             is Event.ChangeFilter -> mutable.update { it.copy(filter = event.value) }
             is Event.Open -> open(event.book, null)
             is Event.SetTrashed -> changeShelf(event)
@@ -218,6 +150,7 @@ class ReaderViewModel(private val repo: ReaderRepository, app: Context) : ViewMo
     }
 
     override fun onCleared() {
+        account.close()
         updates.stop()
         previews.evictAll()
         repo.close()

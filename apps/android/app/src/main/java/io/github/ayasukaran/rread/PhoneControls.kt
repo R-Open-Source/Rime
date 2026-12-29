@@ -57,13 +57,13 @@ internal fun BookDialog(onDismiss: () -> Unit, content: @Composable () -> Unit) 
 
 @Composable
 internal fun NameInput(
-    value: TextFieldValue, onValueChange: (TextFieldValue) -> Unit, submit: () -> Unit
+    value: TextFieldValue, onValueChange: (TextFieldValue) -> Unit, submit: () -> Unit, hint: String = "输入书名"
 ) {
     val colors = LocalPalette.current
     OutlinedTextField(
         value = value, onValueChange = onValueChange,
         modifier = Modifier.fillMaxWidth(), singleLine = true,
-        placeholder = { Text("输入书名", color = colors.secondary) },
+        placeholder = { Text(hint, color = colors.secondary) },
         keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
         keyboardActions = KeyboardActions(onDone = { submit() }),
         shape = RoundedCornerShape(12.dp),

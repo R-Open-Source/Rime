@@ -16,6 +16,7 @@ uniffi = "0.31"
 thiserror = "2"
 
 [features]
+online = ["rime-core/online"]
 android-updates = []
 cli = ["uniffi/cli"]
 

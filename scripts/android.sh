@@ -7,8 +7,10 @@ case "${1:-android}" in
     all) targets=(android psp) ;;
     *) echo "Usage: $0 [android|psp|all]" >&2; exit 1 ;;
 esac
-./scripts/mobile-bindings.sh android
+for edition in online offline; do
+    ./scripts/mobile-bindings.sh android "$edition"
+done
 for platform in "${targets[@]}"; do
-    ./scripts/gradle.sh "$platform" :app:assembleDebug :app:testDebugUnitTest
-    printf '%s/apps/%s/app/build/outputs/apk/debug/app-debug.apk\n' "$PWD" "$platform"
+    ./scripts/gradle.sh "$platform" :app:assembleOnlineDebug :app:assembleOfflineDebug :app:testOnlineDebugUnitTest :app:testOfflineDebugUnitTest
+    find "$PWD/apps/$platform/app/build/outputs/apk" -name 'app-*-debug.apk' -print
 done

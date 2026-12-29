@@ -1,97 +1,150 @@
 use super::*;
-use rime_core::SyncConfig;
+use rime_core::{Login, SyncConfig};
 use std::time::Duration;
 
-fn environment_config(get: impl Fn(&str) -> Option<String>) -> Option<SyncConfig> {
-    let server = get("RIME_SERVER");
-    let token = get("RIME_TOKEN");
-    let (server, token) = if server.is_none() && token.is_none() {
-        (get("RREAD_SERVER")?, get("RREAD_TOKEN")?)
-    } else {
-        (server?, token?)
-    };
-    Some(SyncConfig { server, token })
+#[derive(Clone, Copy)]
+pub(super) enum Command {
+    Open,
+    Account,
+    Login,
+    Enable,
+    Pause,
+    Logout,
+    Close,
 }
 
 pub(super) struct Connection {
     pub config: Option<SyncConfig>,
-    pub pending: Option<SyncConfig>,
+    pub account: Option<SyncConfig>,
+    pub shown: bool,
+    pub login: Option<Arc<Login>>,
+    pub error: String,
     pub status: String,
-    active: bool,
+    pub issuer: search::Search,
+    pub active: bool,
     queued: bool,
     generation: u64,
     since: Option<std::time::Instant>,
 }
 impl Connection {
-    pub fn active(&self) -> bool {
-        self.active
-    }
     pub fn connected_and_idle(&self) -> bool {
         self.config.is_some() && !self.active
     }
-    pub fn disconnect(&mut self) {
-        if self.connected_and_idle() {
-            self.generation += 1;
-            self.config = None;
-            self.pending = None;
-            self.status.clear();
-            self.since = None;
-            self.queued = false;
-        }
-    }
     pub fn new() -> Self {
-        // Never pair a token from one configuration with the other server.
-        let config = environment_config(|key| std::env::var(key).ok());
         Self {
-            config,
-            pending: None,
+            config: None,
+            account: None,
+            shown: false,
+            login: None,
+            error: String::new(),
             status: String::new(),
+            issuer: search::Search::selected("http://localhost:8780"),
             active: false,
             queued: false,
             generation: 0,
             since: None,
         }
     }
+    fn pause(&mut self) {
+        self.generation += 1;
+        self.config = None;
+        self.status.clear();
+        self.since = None;
+        self.queued = false;
+    }
 }
 impl Reader {
-    pub(super) fn connect(&mut self, cx: &mut Context<Self>) {
-        if self.sync.config.is_some() {
-            self.synchronize(cx);
-            return;
-        }
-        let choice = cx.prompt_for_paths(PathPromptOptions {
-            files: true,
-            directories: false,
-            multiple: false,
-            prompt: Some("选择同步配置 JSON".into()),
-        });
-        cx.spawn(async move |this, cx| {
-            if let Ok(Ok(Some(paths))) = choice.await {
-                let result = (|| -> Result<SyncConfig> {
-                    let path = paths.first().context("未选择配置")?;
-                    ensure!(
-                        path.is_file() && path.metadata()?.len() <= 16384,
-                        "请选择小于 16 KiB 的 JSON 配置"
-                    );
-                    let cfg: SyncConfig = serde_json::from_slice(&std::fs::read(path)?)
-                        .context("JSON 需包含 server 和 token")?;
-                    ensure!(
-                        cfg.server.len() <= 260 && !cfg.server.chars().any(char::is_control),
-                        "无效的服务器地址"
-                    );
-                    Ok(cfg)
-                })();
-                this.update(cx, |s, cx| {
-                    match result {
-                        Ok(cfg) => s.sync.pending = Some(cfg),
-                        Err(e) => s.notice = format!("{e:#}"),
-                    }
-                    cx.notify()
-                })
-                .ok();
+    pub(super) fn account_command(&mut self, cmd: Command, cx: &mut Context<Self>) {
+        use Command::*;
+        match cmd {
+            Open if self.sync.config.is_some() => self.synchronize(cx),
+            Open | Account => {
+                self.sync.error.clear();
+                self.sync.shown = true;
+                self.sync.issuer.editing = self.sync.account.is_none();
+                self.sync.issuer.select_all();
             }
-        })
-        .detach();
+            Login
+                if self.sync.shown && self.sync.account.is_none() && self.sync.login.is_none() =>
+            {
+                self.sync.error.clear();
+                match rime_core::Login::start(&self.sync.issuer.value, "rime-desktop", false) {
+                    Err(e) => self.sync.error = e.to_string(),
+                    Ok(login) => {
+                        self.sync.issuer.blur();
+                        cx.open_url(&login.url);
+                        let login = Arc::new(login);
+                        self.sync.login = Some(login.clone());
+                        let request = login.clone();
+                        let task = cx.background_spawn(async move { request.finish() });
+                        cx.spawn(async move |this, cx| {
+                            let result = task.await;
+                            this.update(cx, |s, cx| {
+                                if !s
+                                    .sync
+                                    .login
+                                    .as_ref()
+                                    .is_some_and(|active| Arc::ptr_eq(active, &login))
+                                {
+                                    if let Ok(account) = result {
+                                        cx.background_spawn(async move {
+                                            let _ = account.logout();
+                                        })
+                                        .detach();
+                                    }
+                                    return;
+                                }
+                                s.sync.login = None;
+                                match result {
+                                    Ok(account) => s.sync.account = Some(account),
+                                    Err(e) => {
+                                        s.sync.error = e.to_string();
+                                        s.sync.issuer.editing = true;
+                                    }
+                                }
+                                cx.notify()
+                            })
+                            .ok();
+                        })
+                        .detach();
+                    }
+                }
+            }
+            Enable if self.sync.account.is_some() && !self.sync.active => {
+                self.sync.shown = false;
+                self.sync.config = self.sync.account.clone();
+                self.synchronize(cx);
+            }
+            Pause if !self.sync.active => self.sync.pause(),
+            Logout if !self.sync.active => {
+                self.sync.pause();
+                self.sync.shown = false;
+                if let Some(account) = self.sync.account.take() {
+                    let task = cx.background_spawn(async move { account.logout() });
+                    cx.spawn(async move |this, cx| {
+                        let result = task.await;
+                        this.update(cx, |s, cx| {
+                            s.notice = match result {
+                                Ok(()) => "已退出 Reign，本地书库已保留".into(),
+                                Err(e) => e.to_string(),
+                            };
+                            cx.notify();
+                        })
+                        .ok();
+                    })
+                    .detach();
+                }
+            }
+            Close => {
+                if let Some(login) = self.sync.login.take() {
+                    login.cancel();
+                }
+                self.sync.shown = false;
+                self.sync.issuer.blur();
+            }
+            _ => {}
+        }
+        cx.notify();
     }
     pub(super) fn schedule(&mut self, cx: &mut Context<Self>) {
         if self.sync.config.is_none() {
@@ -214,34 +267,5 @@ impl Reader {
         })
         .detach();
         cx.notify();
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::environment_config;
-
-    #[test]
-    fn sync_uses_one_complete_pair_across_rename() {
-        let read = |env: &[(&str, &str)]| {
-            environment_config(|key| {
-                env.iter()
-                    .find(|(k, _)| *k == key)
-                    .map(|(_, v)| v.to_string())
-            })
-        };
-        let mut vars = vec![
-            ("RREAD_SERVER", "previous"),
-            ("RREAD_TOKEN", "previous-key"),
-        ];
-        assert_eq!(read(&vars).unwrap().server, "previous");
-        vars.push(("RIME_SERVER", "current"));
-        assert!(read(&vars).is_none());
-        vars.push(("RIME_TOKEN", "current-key"));
-        let config = read(&vars).unwrap();
-        assert_eq!(config.server, "current");
-        assert_eq!(config.token, "current-key");
-        vars.remove(2);
-        assert!(read(&vars).is_none());
     }
 }

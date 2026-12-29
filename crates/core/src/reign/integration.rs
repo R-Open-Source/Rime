@@ -1,17 +1,38 @@
 //! Run against a disposable, initially empty server. Only generated books are uploaded.
-use rime_core::{Library, Location, SyncConfig, sha_file};
+use super::{Login, Remote, SyncConfig};
+use crate::{Library, Location, sha_file};
 use rime_protocol::{BLOCK, Catalog, Meta, Progress, ShelfEdit, Upload, digest, encode};
+use rime_protocol::{
+    Reply,
+    reign::{Block, Header, ShelfReply, pack},
+};
 use rusqlite::{Connection, params};
 use std::{env, fs, io::Write};
 use uuid::Uuid;
 
+fn login(client: &str, who: &str, device: bool) -> anyhow::Result<SyncConfig> {
+    let request = Login::start(&env::var("RIME_TEST_PORTAL")?, client, device)?;
+    let folder = std::path::PathBuf::from(env::var("RIME_TEST_DIR")?);
+    let tmp = folder.join("pending.tmp");
+    fs::write(
+        &tmp,
+        serde_json::to_vec(&(who, &request.url, &request.code))?,
+    )?;
+    fs::rename(tmp, folder.join("pending.json"))?;
+    request.finish()
+}
+
 #[test]
-#[ignore = "requires an empty disposable Rime server"]
+#[ignore = "run with scripts/test-reign.py and a disposable Reign instance"]
 fn sync_across_devices() -> anyhow::Result<()> {
-    let cfg = SyncConfig {
-        server: env::var("RIME_TEST_SERVER")?,
-        token: env::var("RIME_TEST_TOKEN")?,
-    };
+    let cfg = login("rime-desktop", "admin", false)?;
+    let mobile = login("rime-android", "admin", false)?;
+    let second = login("rime-ios", "member", false)?;
+    let headset = login("rime-pico", "admin", true)?;
+    assert_eq!(cfg.partition, mobile.partition);
+    assert_eq!(cfg.partition, headset.partition);
+    assert_ne!(cfg.partition, second.partition);
+    let remote = Remote::new(&cfg)?;
     let root = tempfile::tempdir()?;
     let name = root.path().join("读完以后.txt");
     let text = "第一章 开端\n这里有一棵老树。\n第二章 海边\n月亮在天边。\n第三章 夜航\n".to_owned()
@@ -22,13 +43,7 @@ fn sync_across_devices() -> anyhow::Result<()> {
     let book = a.import(&name)?;
     let id = &book.id;
     let pos = |part| Location { part, offset: 0 };
-    let url = format!("{}/v1/books", cfg.server);
-    let token = format!("Bearer {}", cfg.token);
-    let catalog: Catalog = ureq::get(&url)
-        .header("authorization", &token)
-        .call()?
-        .body_mut()
-        .read_json()?;
+    let catalog: Catalog = remote.catalog(0)?;
     assert!(catalog.items.is_empty(), "use a disposable empty library");
     let meta = Meta {
         id: id.clone(),
@@ -37,22 +52,23 @@ fn sync_across_devices() -> anyhow::Result<()> {
         bytes: book.bytes,
         parts: book.parts,
     };
-    let register = || -> anyhow::Result<Upload> {
-        Ok(ureq::post(&url)
-            .header("authorization", &token)
-            .send_json(&meta)?
-            .body_mut()
-            .read_json()?)
-    };
+    let register = || -> anyhow::Result<Upload> { remote.request("book.begin", &meta) };
     assert_eq!(register()?.offset, 0);
     let raw = &text.as_bytes()[..BLOCK];
     let (codec, wire) = encode(raw, true)?;
     let put = |checksum: &str| {
-        ureq::put(format!("{url}/{id}/blocks/0"))
-            .header("authorization", &token)
-            .header("x-codec", codec)
-            .header("x-sha256", checksum)
-            .send(&wire)
+        let data = pack(
+            &Header {
+                block: Block {
+                    book: id.clone(),
+                    number: 0,
+                },
+                codec: codec.into(),
+                sha256: checksum.into(),
+            },
+            &wire,
+        )?;
+        remote.raw("block.put", data)
     };
     assert!(put("bad").is_err());
     assert_eq!(register()?.offset, 0);
@@ -68,7 +84,7 @@ fn sync_across_devices() -> anyhow::Result<()> {
     partial.write_all(raw)?;
     partial.write_all(b"partial")?;
     drop(partial);
-    let got = b.sync(&cfg)?;
+    let got = b.sync(&mobile)?;
     assert_eq!(got.received_bytes, sent.sent_bytes);
     assert_eq!(got.downloaded, 1);
     assert_eq!(sha_file(&b.original(id)?)?, *id);
@@ -78,7 +94,7 @@ fn sync_across_devices() -> anyhow::Result<()> {
     a.save(id, pos(2))?;
     a.toggle_mark(id, pos(1), "")?;
     a.sync(&cfg)?;
-    assert_eq!(b.sync(&cfg)?.conflicts, 1);
+    assert_eq!(b.sync(&mobile)?.conflicts, 1);
     assert_eq!(b.book(id)?.conflict, Some(pos(2)));
     assert_eq!(b.book(id)?.position, pos(0));
     assert!(b.marks(id)?.is_empty());
@@ -86,11 +102,11 @@ fn sync_across_devices() -> anyhow::Result<()> {
     let mut b = Library::open(root.path().join("b"))?;
     assert_eq!(b.book(id)?.conflict, Some(pos(2)));
     b.resolve(id, true)?;
-    b.sync(&cfg)?;
+    b.sync(&mobile)?;
     a.sync(&cfg)?;
     assert_eq!(a.book(id)?.position, pos(0));
     assert_eq!(a.book(id)?.revision, 3);
-    assert_eq!(b.sync(&cfg)?.received_bytes, 0);
+    assert_eq!(b.sync(&mobile)?.received_bytes, 0);
 
     // The server commits, but the app is killed before it can consume the reply.
     // Leave the exact in-flight operation on disk, then advance again while offline.
@@ -115,11 +131,10 @@ fn sync_across_devices() -> anyhow::Result<()> {
         params![id, serde_json::to_string(&lost)?],
     )?;
     drop(state);
-    let response = ureq::put(format!("{url}/{id}/progress"))
-        .header("authorization", &token)
-        .send_json(&lost)?;
-    assert_eq!(response.status().as_u16(), 200);
-    drop(response);
+    let response: Reply = remote.change("progress.put", id, &lost)?;
+    assert!(!response.conflict);
+    let replay: Reply = remote.change("progress.put", id, &lost)?;
+    assert_eq!(replay.head, response.head);
     let mut a = Library::open(root.path().join("a"))?;
     let latest = Location { part: 2, offset: 2 };
     a.record_position(id, latest, 0.19, true)?;
@@ -128,7 +143,7 @@ fn sync_across_devices() -> anyhow::Result<()> {
     assert_eq!((recovery.sent_bytes, recovery.conflicts), (0, 0));
     assert_eq!(a.book(id)?.revision, 5);
     assert!(!a.book(id)?.dirty);
-    let refreshed = b.sync(&cfg)?;
+    let refreshed = b.sync(&mobile)?;
     assert_eq!((refreshed.sent_bytes, refreshed.received_bytes), (0, 0));
     assert_eq!(b.book(id)?.position, latest);
     assert_eq!(b.marks(id)?[0].position, latest);
@@ -137,7 +152,7 @@ fn sync_across_devices() -> anyhow::Result<()> {
     let narrow = b.page(
         id,
         latest,
-        rime_core::Layout {
+        crate::Layout {
             columns: 14,
             rows: 6,
         },
@@ -157,33 +172,33 @@ fn sync_across_devices() -> anyhow::Result<()> {
     let first = a.page(&comic.id, pos(0), Default::default())?;
     a.displayed(&comic.id, pos(0), &first, false)?;
     assert_eq!(a.sync(&cfg)?.sent_bytes, comic.bytes);
-    assert_eq!(b.sync(&cfg)?.received_bytes, comic.bytes);
+    assert_eq!(b.sync(&mobile)?.received_bytes, comic.bytes);
     assert_eq!(sha_file(&b.original(&comic.id)?)?, comic.id);
     assert_eq!(b.book(&comic.id)?.revision, 1);
     assert_eq!(b.book(&comic.id)?.progress, 1. / 3.);
     b.save(&comic.id, pos(2))?;
-    b.send_reading(&cfg, &comic.id)?;
+    b.send_reading(&mobile, &comic.id)?;
     assert_eq!(a.sync(&cfg)?.received_bytes, 0);
     assert_eq!(a.book(&comic.id)?.position, pos(2));
     // Rename and position are independent. Keep bookmarks and do not re-upload
     // a byte of book content, including when restoring the same local copy.
     a.rename_book(id, "  清晨的海边  ")?;
     b.save(id, pos(1))?;
-    b.sync(&cfg)?;
+    b.sync(&mobile)?;
     assert_eq!(a.sync(&cfg)?.sent_bytes, 0);
     assert_eq!(a.book(id)?.position, pos(1));
-    b.sync(&cfg)?;
+    b.sync(&mobile)?;
     assert_eq!(b.book(id)?.title, "清晨的海边");
     assert_eq!(b.marks(id)?[0].position, latest);
     // Personal notes are independent of bookmarks, shelf names and progress.
-    let range = rime_core::TextRange {
+    let range = crate::TextRange {
         start: pos(0),
         end: Location { part: 1, offset: 3 },
     };
     a.save_annotation(id, None, range, true, "等风来")?;
     let local = a.annotations(id)?.remove(0).entry;
     a.send_reading(&cfg, id)?;
-    assert_eq!(b.sync(&cfg)?.received_bytes, 0);
+    assert_eq!(b.sync(&mobile)?.received_bytes, 0);
     let got = b.annotations(id)?.remove(0);
     assert_eq!(got.entry, local);
     assert!(got.excerpt.contains("开端"));
@@ -191,7 +206,7 @@ fn sync_across_devices() -> anyhow::Result<()> {
     b.save_annotation(id, Some(&local.id), range, true, "新批注")?;
     a.save_annotation(id, Some(&local.id), range, false, "另一台的想法")?;
     a.sync(&cfg)?;
-    b.sync(&cfg)?;
+    b.sync(&mobile)?;
     a.sync(&cfg)?;
     let both = a.annotations(id)?;
     assert_eq!(both.len(), 2);
@@ -199,14 +214,14 @@ fn sync_across_devices() -> anyhow::Result<()> {
         a.save_annotation(id, Some(&saved.entry.id), range, false, "")?;
     }
     a.sync(&cfg)?;
-    b.sync(&cfg)?;
+    b.sync(&mobile)?;
     assert!(b.annotations(id)?.is_empty());
     assert_eq!(a.book(id)?.position, pos(1));
     // Exercise pagination without uploading any original books again.
     for i in 0..55 {
         b.save_annotation(id, None, range, i % 2 == 0, &format!("test {i}"))?;
     }
-    assert_eq!(b.sync(&cfg)?.sent_bytes, 0);
+    assert_eq!(b.sync(&mobile)?.sent_bytes, 0);
     a.sync(&cfg)?;
     assert_eq!(a.annotations(id)?.len(), 55);
     // Read offline, mark the new position, then remove the book before
@@ -214,7 +229,7 @@ fn sync_across_devices() -> anyhow::Result<()> {
     b.save(id, pos(2))?;
     b.toggle_mark(id, pos(2), "离线书签")?;
     b.set_trashed(id, true)?;
-    assert_eq!(b.sync(&cfg)?.sent_bytes, 0);
+    assert_eq!(b.sync(&mobile)?.sent_bytes, 0);
     a.sync(&cfg)?;
     assert!(a.books()?.iter().all(|book| book.id != *id));
     assert!(
@@ -225,7 +240,7 @@ fn sync_across_devices() -> anyhow::Result<()> {
     assert_eq!(sha_file(&a.original(id)?)?, *id);
     // A fresh device lists a trashed book without downloading the original.
     let mut c = Library::open(root.path().join("c"))?;
-    c.sync(&cfg)?;
+    c.sync(&headset)?;
     assert!(
         c.inventory()?
             .iter()
@@ -233,7 +248,7 @@ fn sync_across_devices() -> anyhow::Result<()> {
     );
     assert!(!c.original(id)?.exists());
     c.set_trashed(id, false)?;
-    assert_eq!(c.sync(&cfg)?.downloaded, 1);
+    assert_eq!(c.sync(&headset)?.downloaded, 1);
     assert_eq!(sha_file(&c.original(id)?)?, *id);
     assert_eq!(c.book(id)?.title, "清晨的海边");
     assert_eq!(c.book(id)?.position, pos(2));
@@ -245,29 +260,29 @@ fn sync_across_devices() -> anyhow::Result<()> {
             .iter()
             .any(|m| m.label == "离线书签" && m.position == pos(2))
     );
-    assert_eq!(b.sync(&cfg)?.received_bytes, 0);
+    assert_eq!(b.sync(&mobile)?.received_bytes, 0);
     assert!(!b.book(id)?.trashed);
     assert_eq!(b.book(id)?.position, pos(2));
     // A stale retry may never resurrect a deletion or overwrite a later name.
     a.sync(&cfg)?;
     b.rename_book(id, "先同步的标题")?;
     a.rename_book(id, "另一端的旧标题")?;
-    b.sync(&cfg)?;
+    b.sync(&mobile)?;
     assert_eq!(a.sync(&cfg)?.shelf_conflicts, 1);
     assert_eq!(a.book(id)?.title, "先同步的标题");
     c.set_trashed(id, true)?;
     b.set_trashed(id, true)?;
-    b.sync(&cfg)?;
+    b.sync(&mobile)?;
     b.set_trashed(id, false)?;
-    b.sync(&cfg)?;
-    assert_eq!(c.sync(&cfg)?.shelf_conflicts, 1);
+    b.sync(&mobile)?;
+    assert_eq!(c.sync(&headset)?.shelf_conflicts, 1);
     assert!(!c.book(id)?.trashed);
-    assert_eq!(c.sync(&cfg)?.shelf_conflicts, 0);
+    assert_eq!(c.sync(&headset)?.shelf_conflicts, 0);
     // An older client may have advanced its cursor past a deletion without
     // understanding the shelf metadata. An upgraded client must replay it.
     a.sync(&cfg)?;
     b.set_trashed(&comic.id, true)?;
-    b.sync(&cfg)?;
+    b.sync(&mobile)?;
     let old = Connection::open(root.path().join("a/library.sqlite3"))?;
     old.execute("DELETE FROM settings WHERE key='shelf_cursor'", [])?;
     old.execute(
@@ -279,7 +294,7 @@ fn sync_across_devices() -> anyhow::Result<()> {
     assert!(a.book(&comic.id)?.trashed);
     a.set_trashed(&comic.id, false)?;
     a.sync(&cfg)?;
-    b.sync(&cfg)?;
+    b.sync(&mobile)?;
     assert!(!b.book(&comic.id)?.trashed);
     // Server committed a deletion but its response never reached the app.
     // Undo while offline, then ensure the very next sync honours the undo.
@@ -297,17 +312,14 @@ fn sync_across_devices() -> anyhow::Result<()> {
         params![id, serde_json::to_string(&removal)?],
     )?;
     drop(local);
-    drop(
-        ureq::put(format!("{url}/{id}/shelf"))
-            .header("authorization", &token)
-            .send_json(&removal)?,
-    );
+    let removed: ShelfReply = remote.change("shelf.edit", id, &removal)?;
+    assert!(!removed.conflict && removed.shelf.trashed);
     drop(b);
     a.sync(&cfg)?;
     assert!(a.book(id)?.trashed);
     let mut b = Library::open(root.path().join("b"))?;
     b.set_trashed(id, false)?;
-    let undo = b.sync(&cfg)?;
+    let undo = b.sync(&mobile)?;
     assert_eq!((undo.shelf_conflicts, undo.sent_bytes), (0, 0));
     a.sync(&cfg)?;
     assert!(!a.book(id)?.trashed);
@@ -316,16 +328,34 @@ fn sync_across_devices() -> anyhow::Result<()> {
     fs::write(&new_file, "丢弃的文件应留在本机")?;
     let unpublished = c.import(&new_file)?;
     c.set_trashed(&unpublished.id, true)?;
-    assert_eq!(c.sync(&cfg)?.uploaded, 0);
-    b.sync(&cfg)?;
+    assert_eq!(c.sync(&headset)?.uploaded, 0);
+    b.sync(&mobile)?;
     assert_eq!(b.inventory()?.len(), 2);
-    assert!(
-        a.sync(&SyncConfig {
-            server: cfg.server,
-            token: "x".repeat(40)
-        })
-        .is_err()
-    );
+    let other = Remote::new(&second)?;
+    assert!(other.catalog(0)?.items.is_empty());
+    let block = serde_json::to_vec(&Block {
+        book: id.clone(),
+        number: 0,
+    })?;
+    assert!(other.raw("block.get", block).is_err());
+    assert!(a.sync(&second).is_err(), "cross-account uploads must fail");
+    assert!(other.catalog(0)?.items.is_empty());
+    // A refresh changes the token while retaining the space and the current Route connection.
+    cfg.inner
+        .credentials
+        .lock()
+        .unwrap()
+        .as_mut()
+        .unwrap()
+        .renew_at = std::time::Instant::now();
+    assert_eq!(remote.catalog(0)?.items.len(), 2);
+    cfg.logout()?;
+    assert!(a.sync(&cfg).is_err());
+    assert!(remote.catalog(0).is_err());
+    assert_eq!(b.sync(&mobile)?.sent_bytes, 0);
+    for session in [mobile, headset, second] {
+        session.logout()?;
+    }
     println!(
         "Verified {} bytes, resumed after {BLOCK}, sent {} bytes, recovered lost reply at rev 5",
         book.bytes, sent.sent_bytes

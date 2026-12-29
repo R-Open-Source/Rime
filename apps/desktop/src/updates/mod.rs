@@ -410,7 +410,7 @@ impl Reader {
         let Some(candidate) = self.updates.candidate.clone() else {
             return;
         };
-        if self.busy || self.sync.active() || self.editing_note() || self.popup.is_some() {
+        if self.busy || self.syncing() || self.editing_note() || self.popup.is_some() {
             self.updates.error = "请等当前操作完成后再重启".into();
             return;
         }
@@ -454,6 +454,9 @@ impl Reader {
     }
 
     pub(super) fn update_action(&mut self, command: Command, cx: &mut Context<Self>) {
+        if self.account_open() {
+            return;
+        }
         let u = &mut self.updates;
         if u.installing() {
             return;

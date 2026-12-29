@@ -1,8 +1,11 @@
 //! Display names and recoverable shelf membership are independent of the
 //! immutable file, its imported name, its reading position, and its bookmarks.
 use super::*;
-use rime_protocol::{Meta, ShelfEdit, ShelfState, valid_title};
+use rime_protocol::{Meta, valid_title};
+#[cfg(feature = "online")]
+use rime_protocol::{ShelfEdit, ShelfState};
 
+#[cfg(feature = "online")]
 fn field(edit: &ShelfEdit) -> &'static str {
     match edit {
         ShelfEdit::Rename { .. } => "title",
@@ -103,6 +106,7 @@ impl Library {
 
     /// Select modifications for the next sync. A book discarded before its
     /// first upload never leaves this device solely to announce its deletion.
+    #[cfg(feature = "online")]
     pub(crate) fn pending_shelf(&self) -> Result<Vec<(String, ShelfEdit)>> {
         let mut q = self.db.prepare(
             "SELECT book,title,title_version,title_dirty,trashed,trash_version,trash_dirty
@@ -137,6 +141,7 @@ impl Library {
 
     /// Only the holder of sync.lock accesses this outbox. A lost response
     /// must be reconciled before submitting a later change to the same field.
+    #[cfg(feature = "online")]
     pub(crate) fn freeze_shelf(&self, id: &str, desired: &ShelfEdit) -> Result<ShelfEdit> {
         let key = field(desired);
         self.db.execute(
@@ -153,6 +158,7 @@ impl Library {
 
     /// A newer local edit may arrive during an HTTP request. Acknowledge only
     /// the exact value sent and keep any newer intent queued on its new base.
+    #[cfg(feature = "online")]
     pub(crate) fn merge_shelf(
         &self,
         id: &str,

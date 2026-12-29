@@ -6,7 +6,12 @@ license.workspace = true
 authors.workspace = true
 repository.workspace = true
 
+[features]
+online = ["rime-protocol/online", "dep:reign-client", "dep:tokio"]
+
 [dependencies]
+reign-client = { workspace = true, optional = true }
+tokio = { workspace = true, optional = true }
 anyhow.workspace = true
 serde.workspace = true
 serde_json.workspace = true

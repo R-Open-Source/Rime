@@ -1,4 +1,7 @@
 //! Wire types and the bounded block codec shared by the server and clients.
+#[cfg(feature = "online")]
+pub mod reign;
+
 use anyhow::{Result, bail, ensure};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};

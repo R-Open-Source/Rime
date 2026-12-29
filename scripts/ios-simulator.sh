@@ -27,6 +27,9 @@ xcrun simctl status_bar "$sim" override --time 9:41 --batteryState charged --bat
 args=(-project apps/ios/Rime.xcodeproj -scheme Rime -destination "platform=iOS Simulator,id=$sim"
     -configuration Debug -parallel-testing-enabled NO -derivedDataPath "$RUNNER_TEMP/ios-simulator"
     ONLY_ACTIVE_ARCH=YES)
+if [[ "${RIME_EDITION:-online}" == offline ]]; then
+    args+=('SWIFT_ACTIVE_COMPILATION_CONDITIONS=$(inherited) DEBUG RIME_OFFLINE')
+fi
 current=$(awk '/CURRENT_PROJECT_VERSION = / { print int($3); exit }' apps/ios/Rime.xcodeproj/project.pbxproj)
 previous=$((current-1))
 (( previous > 0 ))

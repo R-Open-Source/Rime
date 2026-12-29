@@ -1,5 +1,7 @@
 use super::*;
 use icons::glyph;
+#[cfg(feature = "online")]
+mod account;
 mod editor;
 mod icons;
 mod manage_book;
@@ -207,6 +209,9 @@ impl Render for Reader {
         };
         // A successful local change may still need to sync. Keep the Undo
         // button and local result visible alongside the network failure.
+        #[cfg(not(feature = "online"))]
+        let status = self.notice.clone();
+        #[cfg(feature = "online")]
         let status = if self.sync.status.starts_with("待同步") {
             if self.notice.is_empty() {
                 self.sync.status.clone()
@@ -216,8 +221,9 @@ impl Render for Reader {
         } else {
             self.notice.clone()
         };
-        let show_status = !self.immersive && !status.is_empty() && self.popup.is_none();
-        div()
+        let show_status =
+            !self.account_open() && !self.immersive && !status.is_empty() && self.popup.is_none();
+        let view = div()
             .id("reader")
             .track_focus(&self.focus)
             .relative()
@@ -228,7 +234,7 @@ impl Render for Reader {
                 d.font_family(".SystemUIFont")
             })
             .on_drop(cx.listener(|s, paths: &ExternalPaths, _, cx| {
-                if s.popup.is_none() && !s.editing_note() && !s.updates.shown {
+                if !s.account_open() && s.popup.is_none() && !s.editing_note() && !s.updates.shown {
                     s.library(paths.paths().to_vec(), cx)
                 }
             }))
@@ -239,6 +245,23 @@ impl Render for Reader {
                     if !s.updates.installing() {
                         cx.quit();
                     }
+                    return;
+                }
+                #[cfg(feature = "online")]
+                if s.sync.shown {
+                    if s.sync.issuer.composing() {
+                        return;
+                    }
+                    if key == "escape" {
+                        s.account_command(sync::Command::Close, cx);
+                    } else if s.sync.issuer.editing {
+                        if key == "enter" {
+                            s.account_command(sync::Command::Login, cx);
+                        } else if !s.sync.issuer.key(event, w, &s.focus, cx) {
+                            return;
+                        }
+                    }
+                    cx.stop_propagation();
                     return;
                 }
                 if s.updates.shown {
@@ -455,9 +478,12 @@ impl Render for Reader {
                     && self.popup.is_none()
                     && !show_status
                     && !self.compact_nav
-                    && self.sync.pending.is_none(),
+                    && !self.account_open(),
                 |d| d.child(self.update_notice(p, cx)),
             )
-            .when(self.updates.shown, |d| d.child(self.update_dialog(p, cx)))
+            .when(self.updates.shown, |d| d.child(self.update_dialog(p, cx)));
+        #[cfg(feature = "online")]
+        let view = view.when(self.sync.shown, |v| v.child(self.account_dialog(p, cx)));
+        view
     }
 }

@@ -6,12 +6,17 @@ mod formats;
 mod outline;
 pub use outline::Outline;
 mod pages;
+#[cfg(feature = "online")]
+mod reign;
 mod shelf;
+#[cfg(feature = "online")]
 mod sync;
 #[cfg(not(target_os = "ios"))]
 pub mod updates;
 use anyhow::{Context, Result, ensure};
 pub use pages::{Layout, Page};
+#[cfg(feature = "online")]
+pub use reign::{Login, SyncConfig};
 use rusqlite::{Connection, OptionalExtension, params};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -21,7 +26,8 @@ use std::{
     path::{Path, PathBuf},
     time::Duration,
 };
-pub use sync::{SyncConfig, SyncReport};
+#[cfg(feature = "online")]
+pub use sync::SyncReport;
 use uuid::Uuid;
 
 pub use rime_protocol::{BLOCK, Location, valid_title};

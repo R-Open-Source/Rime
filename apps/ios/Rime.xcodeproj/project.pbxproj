@@ -7,6 +7,8 @@
 	objects = {
 
 /* Begin PBXBuildFile section */
+		AF45BC8EA9C403B10C11BB02 /* Licenses.txt in Resources */ = {isa = PBXBuildFile; fileRef = AF45BC8EA9C403B10C11DD02 /* Licenses.txt */; };
+		AF45BC8EA9C403B10C11BB02 /* Licenses.txt in Resources */ = {isa = PBXBuildFile; fileRef = AF45BC8EA9C403B10C11DD02 /* Licenses.txt */; };
 		AF45BC8EA9C403B10C11BB01 /* PrivacyInfo.xcprivacy in Resources */ = {isa = PBXBuildFile; fileRef = AF45BC8EA9C403B10C11DD01 /* PrivacyInfo.xcprivacy */; };
 		AF45BC8EA9C403B10C11BB00 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = AF45BC8EA9C403B10C11DD00 /* Assets.xcassets */; };
 		240781DD3A75A923C83C3991 /* rime_bridge.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0C6B0FA3C4E582E99B9BB38B /* rime_bridge.swift */; };
@@ -35,6 +37,7 @@
 /* End PBXContainerItemProxy section */
 
 /* Begin PBXFileReference section */
+		AF45BC8EA9C403B10C11DD02 /* Licenses.txt */ = {isa = PBXFileReference; lastKnownFileType = text; path = Licenses.txt; sourceTree = "<group>"; };
 		AF45BC8EA9C403B10C11DD01 /* PrivacyInfo.xcprivacy */ = {isa = PBXFileReference; lastKnownFileType = text.xml; path = PrivacyInfo.xcprivacy; sourceTree = "<group>"; };
 		AF45BC8EA9C403B10C11DD00 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
 		0C6B0FA3C4E582E99B9BB38B /* rime_bridge.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = rime_bridge.swift; sourceTree = "<group>"; };
@@ -119,6 +122,7 @@
 		66E6500F609EDC45CC9DE661 /* UniFFI */ = {
 			isa = PBXGroup;
 			children = (
+				AF45BC8EA9C403B10C11DD02 /* Licenses.txt */,
 				0C6B0FA3C4E582E99B9BB38B /* rime_bridge.swift */,
 			);
 			name = UniFFI;
@@ -234,6 +238,7 @@
 			buildActionMask = 2147483647;
 			files = (
 				A30576D2CB6AD178C5002091 /* landscapes.png in Resources */,
+				AF45BC8EA9C403B10C11BB02 /* Licenses.txt in Resources */,
 				AF45BC8EA9C403B10C11BB01 /* PrivacyInfo.xcprivacy in Resources */,
 				AF45BC8EA9C403B10C11BB00 /* Assets.xcassets in Resources */,
 			);
@@ -334,10 +339,10 @@
 			buildSettings = {
 				CLANG_ENABLE_OBJC_WEAK = NO;
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 7;
+				CURRENT_PROJECT_VERSION = 8;
 				GENERATE_INFOPLIST_FILE = YES;
 				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
-				MARKETING_VERSION = 0.1.5;
+				MARKETING_VERSION = 0.2.0;
 				PRODUCT_BUNDLE_IDENTIFIER = io.github.ayasukaran.rread.uitests;
 				SDKROOT = iphoneos;
 				SWIFT_VERSION = 5.0;
@@ -416,7 +421,7 @@
 				INFOPLIST_KEY_NSLocalNetworkUsageDescription = "仅在你选择并确认自托管同步后，连接局域网内的私人书库。";
 				CLANG_ENABLE_OBJC_WEAK = NO;
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 7;
+				CURRENT_PROJECT_VERSION = 8;
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
 				INFOPLIST_KEY_UIApplicationSupportsIndirectInputEvents = YES;
@@ -437,7 +442,7 @@
 					"$(inherited)",
 					"\"$(SRCROOT)/../generated/ios/aarch64-apple-ios-sim\"",
 				);
-				MARKETING_VERSION = 0.1.5;
+				MARKETING_VERSION = 0.2.0;
 				OTHER_LDFLAGS = (
 					"$(inherited)",
 					"-lrime_bridge",
@@ -464,7 +469,7 @@
 				INFOPLIST_KEY_NSLocalNetworkUsageDescription = "仅在你选择并确认自托管同步后，连接局域网内的私人书库。";
 				CLANG_ENABLE_OBJC_WEAK = NO;
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 7;
+				CURRENT_PROJECT_VERSION = 8;
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
 				INFOPLIST_KEY_UIApplicationSupportsIndirectInputEvents = YES;
@@ -485,7 +490,7 @@
 					"$(inherited)",
 					"\"$(SRCROOT)/../generated/ios/aarch64-apple-ios-sim\"",
 				);
-				MARKETING_VERSION = 0.1.5;
+				MARKETING_VERSION = 0.2.0;
 				OTHER_LDFLAGS = (
 					"$(inherited)",
 					"-lrime_bridge",
@@ -510,10 +515,10 @@
 			buildSettings = {
 				CLANG_ENABLE_OBJC_WEAK = NO;
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 7;
+				CURRENT_PROJECT_VERSION = 8;
 				GENERATE_INFOPLIST_FILE = YES;
 				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
-				MARKETING_VERSION = 0.1.5;
+				MARKETING_VERSION = 0.2.0;
 				PRODUCT_BUNDLE_IDENTIFIER = io.github.ayasukaran.rread.uitests;
 				SDKROOT = iphoneos;
 				SWIFT_VERSION = 5.0;

@@ -16,8 +16,8 @@ android {
         applicationId = "io.github.ayasukaran.rread.psp"
         minSdk = 35
         targetSdk = 35
-        versionCode = 7
-        versionName = "0.1.5"
+        versionCode = 8
+        versionName = "0.2.0"
 
         ndk { abiFilters.add("arm64-v8a") }
     }
@@ -42,11 +42,22 @@ android {
     buildFeatures {
         compose = true
     }
+    flavorDimensions += "edition"
+    productFlavors {
+        create("online") { dimension = "edition" }
+        create("offline") { dimension = "edition" }
+    }
+    for (edition in listOf("online", "offline")) {
+        sourceSets.getByName(edition) {
+            java.srcDirs("../../generated/android/$edition/uniffi", "../../android-shared/$edition")
+            jniLibs.srcDir("../../generated/android/$edition/jniLibs")
+            assets.srcDir("../../generated/android/$edition/assets")
+        }
+    }
     sourceSets.getByName("test").java.srcDir("../../android-shared/test")
     sourceSets.getByName("main") {
-        java.srcDirs("../../generated/android/uniffi", "../../android-shared/src")
+        java.srcDir("../../android-shared/src")
         res.srcDir("../../android-shared/res")
-        jniLibs.srcDir("../../generated/android/jniLibs")
         assets.srcDirs("../../desktop/assets", layout.buildDirectory.dir("reader-sky"))
     }
 }

@@ -6,7 +6,10 @@ if ! xcrun --sdk iphoneos --show-sdk-path >/dev/null; then
     exit 1
 fi
 export IPHONEOS_DEPLOYMENT_TARGET=17.0
-./scripts/mobile-bindings.sh ios
+edition="${RIME_EDITION:-online}"
+./scripts/mobile-bindings.sh ios "$edition"
+features=()
+if [[ "$edition" == online ]]; then features=(--features online); fi
 sim=aarch64-apple-ios-sim
 if [[ "$(uname -m)" == x86_64 ]]; then sim=x86_64-apple-ios; fi
 case "${1:-all}" in
@@ -16,7 +19,7 @@ case "${1:-all}" in
     *) echo "Usage: $0 [device|simulator|all]" >&2; exit 1 ;;
 esac
 for triple in "${targets[@]}"; do
-    cargo build --locked --release -p rime-bridge --lib --target "$triple"
+    cargo build --locked --release -p rime-bridge --lib "${features[@]}" --target "$triple"
     dest="apps/generated/ios/$triple"
     mkdir -p "$dest"
     cp "${CARGO_TARGET_DIR:-target}/$triple/release/librime_bridge.a" "$dest/"

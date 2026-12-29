@@ -23,6 +23,7 @@ mod motion;
 mod native;
 mod progress;
 mod search;
+#[cfg(feature = "online")]
 mod sync;
 mod tools;
 mod ui;
@@ -69,10 +70,8 @@ enum Action {
     Dismiss,
     Update(updates::Command),
     Reverse,
-    Sync,
-    Disconnect,
-    Accept,
-    Cancel,
+    #[cfg(feature = "online")]
+    Reign(sync::Command),
 }
 
 struct Reader {
@@ -88,6 +87,7 @@ struct Reader {
     viewport: Size<Pixels>,
     compact_nav: bool,
     shelf_page: usize,
+    #[cfg(feature = "online")]
     sync: sync::Connection,
     updates: updates::Updater,
     root: PathBuf,
@@ -132,6 +132,7 @@ impl Reader {
             viewport: window.viewport_size(),
             compact_nav: false,
             shelf_page: 0,
+            #[cfg(feature = "online")]
             sync: sync::Connection::new(),
             root,
             focus,
@@ -154,13 +155,14 @@ impl Reader {
         };
         // Refresh on return to a connected shelf without a polling timer.
         // Never change the current chapter or disrupt a title being edited.
+        #[cfg(feature = "online")]
         cx.observe_window_activation(window, |s, window, cx| {
             if window.is_window_active()
                 && !s.updates.shown
                 && s.reading.is_none()
                 && s.popup.is_none()
                 && !s.busy
-                && s.sync.pending.is_none()
+                && !s.sync.shown
                 && s.sync.connected_and_idle()
             {
                 s.synchronize(cx);
@@ -386,7 +388,35 @@ impl Reader {
             },
         );
     }
+    #[cfg(not(feature = "online"))]
+    fn schedule(&mut self, _: &mut Context<Self>) {}
+
+    fn account_open(&self) -> bool {
+        #[cfg(feature = "online")]
+        {
+            self.sync.shown
+        }
+        #[cfg(not(feature = "online"))]
+        {
+            false
+        }
+    }
+    fn syncing(&self) -> bool {
+        #[cfg(feature = "online")]
+        {
+            self.sync.active
+        }
+        #[cfg(not(feature = "online"))]
+        {
+            false
+        }
+    }
+
     fn perform(&mut self, action: Action, window: &mut Window, cx: &mut Context<Self>) {
+        #[cfg(feature = "online")]
+        if self.sync.shown && !matches!(action, Action::Reign(_)) {
+            return;
+        }
         if let Action::Update(cmd) = action {
             self.update_action(cmd, cx);
             return;
@@ -410,13 +440,8 @@ impl Reader {
         }
         let previous = self.appearance;
         match action {
-            Action::Sync => self.connect(cx),
-            Action::Disconnect => self.sync.disconnect(),
-            Action::Cancel => self.sync.pending = None,
-            Action::Accept => {
-                self.sync.config = self.sync.pending.take();
-                self.synchronize(cx);
-            }
+            #[cfg(feature = "online")]
+            Action::Reign(cmd) => self.account_command(cmd, cx),
             Action::Home => self.library(vec![], cx),
             Action::Open(id) => {
                 self.compact_nav = false;
@@ -450,6 +475,7 @@ impl Reader {
             Action::Dismiss => {
                 self.undo = None;
                 self.notice.clear();
+                #[cfg(feature = "online")]
                 self.sync.status.clear();
             }
             Action::Tool(tool) => self.tool_action(tool, window, cx),

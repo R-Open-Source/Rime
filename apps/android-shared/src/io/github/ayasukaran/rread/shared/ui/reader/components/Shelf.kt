@@ -44,7 +44,7 @@ internal fun Shelf(
     val trash = state.filter == Filter.Trash
     val recent = if (trash) null else books.firstOrNull { it.started } ?: books.firstOrNull()
     if (state.books.isEmpty() && !state.busy) {
-        EmptyShelf(pictures) { DocumentPicker.start(context, false) }
+        EmptyShelf(pictures) { DocumentPicker.start(context) }
         return
     }
     LazyVerticalGrid(

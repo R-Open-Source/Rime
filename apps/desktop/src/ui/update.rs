@@ -359,7 +359,18 @@ impl Reader {
                 .w_full()
                 .flex_none()
                 .justify_between()
-                .child(label(format!("当前版本  {CURRENT}"), 12., p.faint))
+                .child(label(
+                    format!(
+                        "{} · {CURRENT}",
+                        if cfg!(feature = "online") {
+                            "Online"
+                        } else {
+                            "Offline"
+                        }
+                    ),
+                    12.,
+                    p.faint,
+                ))
                 .when(u.candidate.is_some() && !active, |d| {
                     d.child(
                         afford("recheck", Action::Update(UpdateCmd::Check), cx)
