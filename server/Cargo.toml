@@ -18,5 +18,6 @@ tokio = { workspace = true, features = ["rt-multi-thread"] }
 redb = "5.0.1"
 
 [dev-dependencies]
+reign-package = { git = "https://github.com/R-Open-Source/Reign.git", rev = "a757a33277bc4586e0801a2aaf792eff5ffc5530" }
 tempfile = "3"
 toml = "1"

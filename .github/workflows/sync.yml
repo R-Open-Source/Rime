@@ -1,48 +1,60 @@
-name: Self-hosted sync verification
-on: workflow_dispatch
+name: Reign service verification
+
+on:
+  workflow_dispatch:
+  workflow_call:
+
 permissions:
   contents: read
 
 jobs:
-  sync:
-    runs-on: ubuntu-24.04
-    timeout-minutes: 35
+  service:
+    name: Reign (${{ matrix.platform }})
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 55
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { platform: linux-amd64, runner: ubuntu-24.04, target: x86_64-unknown-linux-musl }
+          - { platform: linux-arm64, runner: ubuntu-24.04-arm, target: aarch64-unknown-linux-musl }
+    env:
+      TARGET: ${{ matrix.target }}
+      CARGO_PROFILE_DEV_DEBUG: '0'
     steps:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-      - name: Prepare a disposable library
+      - name: Build the static managed service
         run: |
-          python3 scripts/init-sync.py
-          test "$(stat -c '%a' .env)" = 600
-          test "$(stat -c '%a' sync.json)" = 600
-          if python3 scripts/init-sync.py; then exit 1; fi
-          # Exercise new and existing installations without logging the rendered credentials.
-          docker compose config --format json | jq -e --slurpfile client sync.json \
-            '.services.reader.environment.RIME_TOKEN == $client[0].token'
-          RIME_TOKEN= RREAD_TOKEN=legacy-test docker compose config --format json | jq -e \
-            '.services.reader.environment.RIME_TOKEN == "legacy-test"'
-          RIME_TOKEN=current-test RREAD_TOKEN=legacy-test docker compose config --format json | jq -e \
-            '.services.reader.environment.RIME_TOKEN == "current-test"'
-          docker compose up --build --wait
-      - name: Transfer a novel and a comic between isolated clients
+          set -euo pipefail
+          sudo apt-get update -qq
+          sudo apt-get install -y musl-tools
+          rustup update stable --no-self-update
+          rustup default stable
+          rustup target add "$TARGET"
+          cargo test --locked -p rime-server
+          cargo build --locked --release --target "$TARGET" -p rime-server
+          cp "target/$TARGET/release/rime-server" rime-server
+          file rime-server
+          if readelf -l rime-server | grep INTERP || readelf -d rime-server | grep '(NEEDED)'; then exit 1; fi
+          if ./rime-server </dev/null; then exit 1; fi
+      - name: Install a test-signed package and exercise both OAuth flows, isolation and transfers
         run: |
-          curl --fail --retry 12 --retry-connrefused --retry-delay 1 http://127.0.0.1:8686/health
-          . ./.env
-          export RIME_TEST_SERVER=http://127.0.0.1:8686 RIME_TEST_TOKEN="$RIME_TOKEN"
-          cargo test --locked -p rime-core --test sync -- --ignored --nocapture
-      - name: Recreate both containers and verify the original files
-        run: |
-          docker compose down
-          docker compose up --wait
-          curl --fail --retry 12 --retry-connrefused --retry-delay 1 http://127.0.0.1:8686/health
-          . ./.env
-          curl --fail -s -H "Authorization: Bearer $RIME_TOKEN" http://127.0.0.1:8686/v1/books?after=0 \
-            | jq -e '.items | length == 2 and all(.ready)'
-          docker compose exec -T reader sh -ec 'cd /library; set -- *; test "$#" -eq 2; for f in "$@"; do
-             test "${#f}" -eq 64
-             echo "$f  $f" | sha256sum -c -
-          done'
-      - name: Remove the disposable test stack
-        if: always()
-        run: docker compose down -v
+          set -euo pipefail
+          sdk=$(cargo metadata --locked --format-version 1 --filter-platform "$TARGET" | python3 -c '
+          import json, sys, pathlib
+          service, = [p for p in json.load(sys.stdin)["packages"] if p["name"] == "reign-service"]
+          print(pathlib.Path(service["manifest_path"]).parents[2])')
+          export REIGN_SOURCE="$RUNNER_TEMP/Reign"
+          mkdir -p "$REIGN_SOURCE"
+          git -C "$sdk" archive HEAD | tar -x -C "$REIGN_SOURCE"
+          cargo build --locked --manifest-path "$REIGN_SOURCE/Cargo.toml" -p reign -p reign-package -p reign-portal --bins
+          cargo test --locked --lib --features online -p rime-core --no-run
+          RIME_TEST_SERVICE="$PWD/rime-server" python3 -B scripts/test-reign.py
+      - uses: actions/upload-artifact@v4
+        with:
+          name: service-${{ matrix.platform }}
+          path: rime-server
+          if-no-files-found: error
+          retention-days: 3
