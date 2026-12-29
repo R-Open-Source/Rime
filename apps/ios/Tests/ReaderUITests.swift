@@ -8,7 +8,7 @@ final class ReaderUITests: XCTestCase {
         addTeardownBlock { [weak self] in
             guard (self?.testRun?.failureCount ?? 0) > 0, app.state == .runningForeground else { return }
             // Inspect a single immutable snapshot. Fetching a live element at
-            // each index can time out again while a menu or alert disappears.
+            // each index can time out again while a menu or sheet disappears.
             guard let root = try? app.snapshot() else { return }
             var pending = [root]
             var controls: [String] = []
@@ -80,21 +80,28 @@ final class ReaderUITests: XCTestCase {
         let renamed = app.buttons.matching(NSPredicate(
             format: "identifier == %@ AND label CONTAINS[c] %@", bookID, "Ferry"
         )).firstMatch
-        XCTAssertTrue(renamed.waitForExistence(timeout: 8))
-        control(more, in: app).tap()
-        control("delete-book", label: "删除", in: app).tap()
-        // The confirmation is a button on both devices. Avoid scanning
-        // every descendant of the shelf while the alert is transitioning.
-        let confirm = app.buttons.matching(NSPredicate(format: "label == %@", "移至最近删除")).firstMatch
-        waitForTapTarget(confirm, name: "移至最近删除")
-        confirm.tap()
-        XCTAssertTrue(app.buttons["undo-trash"].waitForExistence(timeout: 8))
+        waitForTapTarget(renamed, name: "改名后的书")
+        func showRemoval() {
+            let menu = control(more, in: app)
+            waitForTapTarget(menu, name: more)
+            menu.tap()
+            control("delete-book", label: "删除", in: app).tap()
+            waitForTapTarget(app.buttons["confirm-trash"], name: "移至最近删除")
+            XCTAssertEqual(app.staticTexts["trash-book-title"].label, "Ferry")
+        }
+        showRemoval()
+        tap("cancel-trash", in: app)
+        waitForTapTarget(renamed, name: "取消后原书可读")
+        XCTAssertFalse(app.buttons["undo-trash"].exists)
+        showRemoval()
+        app.buttons["confirm-trash"].tap()
+        waitForTapTarget(app.buttons["undo-trash"], name: "撤销删除")
+        XCTAssertFalse(renamed.exists)
         let trash = app.buttons["filter-trash"]
-        XCTAssertTrue(trash.waitForExistence(timeout: 8))
-        XCTAssertTrue(trash.isHittable, "The recently deleted filter must accept a real tap")
+        waitForTapTarget(trash, name: "最近删除")
         trash.tap()
         tap("restore-book", in: app)
-        XCTAssertTrue(renamed.waitForExistence(timeout: 8))
+        waitForTapTarget(renamed, name: "已恢复的书")
         app.terminate()
         app.launchEnvironment.removeValue(forKey: "RIME_UI_DOCUMENTS")
         app.launch()
@@ -110,8 +117,19 @@ final class ReaderUITests: XCTestCase {
             guard let button = value as? XCUIElement else { return false }
             return button.exists && button.isEnabled && button.isHittable
         }, object: element)
-        XCTAssertEqual(XCTWaiter.wait(for: [ready], timeout: timeout), .completed,
-                       "Control did not become tappable: \(name)")
+        #if targetEnvironment(simulator) && arch(x86_64)
+        // A single AX snapshot on the Intel simulator can consume the
+        // 25-second polling budget. Leave time for a fresh, hittable snapshot.
+        let start = Date()
+        let result = XCTWaiter.wait(for: [ready], timeout: max(75, timeout))
+        let elapsed = Date().timeIntervalSince(start)
+        if elapsed >= 8 {
+            print("Rime slow UI query \(name) after \(Int(elapsed))s, completed \(result == .completed)")
+        }
+        #else
+        let result = XCTWaiter.wait(for: [ready], timeout: timeout)
+        #endif
+        XCTAssertEqual(result, .completed, "Control did not become tappable: \(name)")
     }
 
     private func bookButton(_ title: String, in app: XCUIApplication) -> XCUIElement {

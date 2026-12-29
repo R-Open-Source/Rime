@@ -41,8 +41,23 @@ func thumbnail(_ source: CGImageSource, pixels: Int) -> CGImage? {
 struct Bookshelf: View {
     @ObservedObject var store: BookStore
     let onImport: () -> Void
-    @State private var editing: Book?
-    @State private var removing: Book?
+    private enum BookSheet: Identifiable {
+        case rename(Book)
+        case remove(Book)
+
+        var id: String {
+            switch self {
+            case .rename(let book): return "rename-\(book.id)"
+            case .remove(let book): return "remove-\(book.id)"
+            }
+        }
+    }
+    private enum ShelfChange {
+        case rename(Book, String)
+        case remove(Book)
+    }
+    @State private var sheet: BookSheet?
+    @State private var confirmedChange: ShelfChange?
     @Environment(\.scenePhase) private var scenePhase
     #if os(iOS)
     @Environment(\.horizontalSizeClass) private var widthClass
@@ -91,21 +106,31 @@ struct Bookshelf: View {
         #if !RIME_OFFLINE
         .onChange(of: scenePhase) { _, phase in
             if phase == .active, store.connected, !store.busy, !store.syncing,
-               !store.accountSheet, editing == nil, removing == nil {
+               !store.accountSheet, sheet == nil, confirmedChange == nil {
                 store.sync()
             }
         }
         #endif
-        .sheet(item: $editing) { book in
-            RenameBook(book: book) { store.rename(book, to: $0) }
+        // Use one presentation host for menu actions. A second modal alert
+        // can otherwise contend with dismissal of the context menu on iPhone.
+        .sheet(item: $sheet, onDismiss: applyConfirmedChange) { item in
+            switch item {
+            case .rename(let book):
+                RenameBook(book: book) { confirmedChange = .rename(book, $0) }
+            case .remove(let book):
+                ConfirmRemoval(book: book) { confirmedChange = .remove(book) }
+            }
         }
-        .alert("移至最近删除？", isPresented: Binding(
-            get: { removing != nil }, set: { if !$0 { removing = nil } }
-        ), presenting: removing) { book in
-            Button("取消", role: .cancel) {}
-            Button("移至最近删除", role: .destructive) { store.setTrashed(book, true) }
-        } message: { book in
-            Text("“\(book.title)”将移至最近删除。书签和进度会保留，可在「最近删除」中恢复。源文件不受影响。")
+    }
+
+    // Keep the source cell and its menu alive until the sheet is gone.
+    // A swipe or Cancel dismisses the sheet without queuing a change.
+    private func applyConfirmedChange() {
+        guard let change = confirmedChange else { return }
+        confirmedChange = nil
+        switch change {
+        case .rename(let book, let title): store.rename(book, to: title)
+        case .remove(let book): store.setTrashed(book, true)
         }
     }
 
@@ -133,9 +158,9 @@ struct Bookshelf: View {
 
     @ViewBuilder
     private func actions(for book: Book) -> some View {
-        Button { editing = book } label: { Label("重命名", systemImage: "pencil") }
+        Button { sheet = .rename(book) } label: { Label("重命名", systemImage: "pencil") }
             .accessibilityIdentifier("rename-book")
-        Button(role: .destructive) { removing = book } label: { Label("删除", systemImage: "trash") }
+        Button(role: .destructive) { sheet = .remove(book) } label: { Label("删除", systemImage: "trash") }
             .accessibilityIdentifier("delete-book")
     }
 
@@ -247,6 +272,49 @@ private struct Jacket: View {
     }
 }
 
+private struct ConfirmRemoval: View {
+    let book: Book
+    let remove: () -> Void
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        VStack(spacing: 16) {
+            ScrollView {
+                VStack(spacing: 10) {
+                    Text("移至最近删除？").font(.title3.bold()).accessibilityAddTraits(.isHeader)
+                    Text(book.title).font(.headline).lineLimit(3)
+                        .accessibilityIdentifier("trash-book-title")
+                    #if RIME_OFFLINE
+                    Text("书签和进度会保留，可在「最近删除」中恢复。源文件不受影响。")
+                    #else
+                    Text("书签和进度会保留，开启同步后其他设备也会移除这本书。可在「最近删除」中恢复，源文件不受影响。")
+                    #endif
+                }
+                .frame(maxWidth: .infinity)
+                .multilineTextAlignment(.center)
+                .font(.subheadline)
+            }
+            .scrollBounceBehavior(.basedOnSize)
+            VStack(spacing: 8) {
+                Button(role: .destructive) {
+                    remove()
+                    dismiss()
+                } label: {
+                    Text("移至最近删除").frame(maxWidth: .infinity)
+                }
+                .buttonStyle(.borderedProminent).tint(.red)
+                .accessibilityIdentifier("confirm-trash")
+                Button("取消", role: .cancel) { dismiss() }
+                    .frame(maxWidth: .infinity)
+                    .accessibilityIdentifier("cancel-trash")
+            }
+            .controlSize(.large)
+        }
+        .padding(.horizontal, 24).padding(.top, 30).padding(.bottom, 10)
+        .presentationDetents([.height(320), .large])
+        .presentationDragIndicator(.visible)
+    }
+}
 
 private struct RenameBook: View {
     let book: Book

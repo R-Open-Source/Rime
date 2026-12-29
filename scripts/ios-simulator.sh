@@ -5,19 +5,26 @@ cd "$(dirname "$0")/.."
 [[ "${GITHUB_ACTIONS:-}" == true && -n "${RUNNER_TEMP:-}" ]] || { echo "Requires a disposable GitHub runner" >&2; exit 2; }
 model=${1:?iphone or ipad}
 sim=$(xcrun simctl list devices available -j | python3 -c '
-import json, re, sys
+import json, os, re, sys
 devices=json.load(sys.stdin)["devices"]
 pattern = {"iphone": r"iPhone 1[456789] Pro Max$", "ipad": r"iPad Pro 13-inch|iPad Air 13-inch"}[sys.argv[1]]
-for runtime in sorted(devices, reverse=True):
-    if ".iOS-" not in runtime:
+required = os.environ.get("RIME_SIMULATOR_RUNTIME", "latest")
+runtimes = []
+for runtime in devices:
+    match = re.search(r"\.iOS-(\d+(?:-\d+)*)$", runtime)
+    if not match:
         continue
+    version = tuple(map(int, match.group(1).split("-")))
+    if required == "latest" or str(version[0]) == required:
+        runtimes.append((version, runtime))
+for _, runtime in sorted(runtimes, reverse=True):
     compatible=sorted((d for d in devices[runtime] if re.search(pattern,d["name"])), key=lambda x:x["name"], reverse=True)
     if compatible:
         print(compatible[0]["udid"])
         print(runtime, compatible[0]["name"], file=sys.stderr)
         break
 else:
-    sys.exit("Missing required App Store simulator")
+    sys.exit(f"No matching {sys.argv[1]} simulator for iOS {required}")
 ' "$model")
 base="$RUNNER_TEMP/$model"
 xcrun simctl boot "$sim"
@@ -36,14 +43,14 @@ previous=$((current-1))
 # Keep CI logs small but retain the failed XCTest operation and control list.
 # Full xcresult bundles stay on the disposable runner.
 if ! xcodebuild "${args[@]}" CURRENT_PROJECT_VERSION="$previous" -resultBundlePath "$base.xcresult" test >"$base-tests.log" 2>&1; then
-    grep -E 'ReaderUITests\.swift:[0-9]+:|Rime controls|error:|Failed to get matching snapshots' "$base-tests.log" | tail -25 || true
+    grep -E 'ReaderUITests\.swift:[0-9]+:|Rime controls|Rime slow UI query|error:|Failed to get matching snapshots' "$base-tests.log" | tail -25 || true
     tail -120 "$base-tests.log"
     if [[ -d "$base.xcresult" ]]; then
         xcrun xcresulttool get test-results summary --path "$base.xcresult" || true
     fi
     exit 1
 fi
-grep -E 'Test Case .*passed|TEST SUCCEEDED' "$base-tests.log" || true
+grep -E 'Test Case .*passed|TEST SUCCEEDED|Rime slow UI query' "$base-tests.log" || true
 xcrun xcresulttool export attachments --path "$base.xcresult" --output-path "$base-attachments"
 python3 scripts/ios-check.py screens "$base-attachments" "$RUNNER_TEMP/store-screens" "$model"
 
