@@ -2,6 +2,7 @@
 from pathlib import Path
 import os
 import platform
+import re
 import sys
 import tempfile
 import zipfile
@@ -14,6 +15,10 @@ if TRIPLE and TRIPLE not in {"x86_64-apple-darwin", "aarch64-apple-darwin"}:
     raise ValueError("Only native or macOS cross-target preview builds are supported")
 BUILD = TARGET / TRIPLE / "release"
 OUTPUT = TARGET / "preview"
+VERSION = re.search(r'^version = "([^"]+)"', (ROOT / "Cargo.toml").read_text(), re.M)[1]
+TAG = os.environ.get("RIME_RELEASE_TAG", f"v{VERSION}-preview.1")
+if not re.fullmatch(rf"v{re.escape(VERSION)}-preview\.[1-9]\d*", TAG):
+    raise ValueError("Expected a preview tag matching Cargo.toml")
 
 
 def package(name, files):
@@ -21,6 +26,8 @@ def package(name, files):
     with tempfile.TemporaryDirectory(dir=OUTPUT) as work:
         staged = Path(work) / dest.name
         with zipfile.ZipFile(staged, "w", zipfile.ZIP_DEFLATED, compresslevel=6) as archive:
+            if name.startswith("Rime-"):
+                archive.comment = f"Rime {TAG} {dest.name}".encode()
             for src, relative in files:
                 if src.is_symlink() or not src.is_file():
                     raise ValueError(f"Expected a regular file: {src}")

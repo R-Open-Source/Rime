@@ -50,6 +50,8 @@ jobs:
     name: Rime (${{ matrix.platform }})
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 70
+    env:
+      RIME_RELEASE_TAG: ${{ needs.plan.outputs.tag }}
     strategy:
       fail-fast: false
       matrix:
@@ -102,6 +104,11 @@ jobs:
           lipo "$base/rime-server" -verify_arch "$ARCH"
       - name: Package the reader and server separately
         run: python scripts/package-preview.py
+      - name: Check the archive with the native updater
+        if: env.CARGO_BUILD_TARGET == ''
+        env:
+          RIME_TEST_PACKAGES: ${{ github.workspace }}/target/preview
+        run: cargo test --locked --release -p rime -- --ignored updates::tests::packaged_reader_passes_installer_checks
       - uses: actions/upload-artifact@v4
         with:
           name: rime-${{ matrix.platform }}

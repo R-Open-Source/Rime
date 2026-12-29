@@ -45,8 +45,8 @@ class PreviewTests(unittest.TestCase):
                 item = bundle / name
                 item.parent.mkdir(parents=True, exist_ok=True)
                 item.write_bytes(b"fixture")
-            (bundle / "Info.plist").write_bytes(plistlib.dumps({"CFBundleShortVersionString": preview["VERSION"]}))
-            with patch.dict(os.environ, CARGO_TARGET_DIR=temp):
+            (bundle / "Info.plist").write_bytes(plistlib.dumps({"CFBundleShortVersionString": preview["VERSION"], "RimeReleaseTag": TAG}))
+            with patch.dict(os.environ, CARGO_TARGET_DIR=temp, RIME_RELEASE_TAG=TAG):
                 writer = runpy.run_path(str(Path(__file__).with_name("package-preview.py")))
                 with self.assertRaisesRegex(ValueError, "GUI reader"):
                     writer["check_windows_app"](build / "rime.exe")
@@ -57,15 +57,35 @@ class PreviewTests(unittest.TestCase):
                     with patch("sys.platform", os_name), patch("platform.machine", return_value=machine):
                         writer["main"]()
             output = target / "preview"
-            preview["validate_archives"](output)
+            preview["validate_archives"](output, TAG)
+            with self.assertRaisesRegex(SystemExit, "Wrong update tag"):
+                preview["validate_archives"](output, TAG[:-1] + "2")
             file = output / "Rime-macos-aarch64.zip"
             with zipfile.ZipFile(file, "a") as archive:
                 archive.writestr("sync.json", b"test")
             with self.assertRaises(SystemExit):
-                preview["validate_archives"](output)
+                preview["validate_archives"](output, TAG)
             file.unlink()
             with self.assertRaises(SystemExit):
-                preview["validate_archives"](output)
+                preview["validate_archives"](output, TAG)
+
+    def test_mobile_update_tag_matches_draft(self):
+        file = "Rime-Android-arm64.apk"
+        config = (preview["ROOT"] / "apps/android/app/build.gradle.kts").read_text()
+        version = next(line.split("=")[1].strip() for line in config.splitlines()
+                       if line.strip().startswith("versionCode"))
+        cert = "certificate SHA-256 digest: " + preview["PREVIEW_CERT"]
+        details = (f"package: name='{preview['APKS'][file][1]}' versionCode='{version}' "
+                   f"versionName='{preview['VERSION']}' native-code: 'arm64-v8a'")
+        with tempfile.TemporaryDirectory() as temp, patch.dict(os.environ, ANDROID_HOME=temp):
+            (Path(temp) / "build-tools" / "35.0.0").mkdir(parents=True)
+            apk = Path(temp) / file
+            with zipfile.ZipFile(apk, "w") as archive:
+                archive.writestr("lib/arm64-v8a/librime_bridge.so", f"{TAG} /R-Open-Source/Rime/releases")
+            with patch("subprocess.check_output", side_effect=[cert, details, cert, details]):
+                preview["validate_apk"](apk, TAG)
+                with self.assertRaisesRegex(SystemExit, "wrong tag"):
+                    preview["validate_apk"](apk, TAG[:-1] + "2")
 
     def test_publication_preserves_preview_tag_and_commit(self):
         code = preview["publish"].__globals__
@@ -99,7 +119,7 @@ class PreviewTests(unittest.TestCase):
                         REQUIRE_MOBILE="false", PREVIEW_TAG=TAG, GITHUB_REF_TYPE="branch"), \
              patch("subprocess.check_output", return_value="abc\n"), \
              patch("subprocess.run", side_effect=upload), \
-             patch.dict(code, validate_archives=lambda p: None, api=api):
+             patch.dict(code, validate_archives=lambda p, t: None, api=api):
             for name in preview["ARCHIVES"]:
                 (Path(tmp) / name).write_bytes(b"fixture")
             preview["publish"](Path(tmp))
@@ -112,7 +132,7 @@ class PreviewTests(unittest.TestCase):
         with patch.dict(os.environ, GITHUB_REPOSITORY="test/rime", GITHUB_SHA="abc",
                         PREVIEW_TAG=TAG, GITHUB_REF_TYPE="branch"), \
              patch("subprocess.check_output", return_value="abc\n"), \
-             patch.dict(globals_, validate_archives=lambda p: None):
+             patch.dict(globals_, validate_archives=lambda p, t: None):
             for release in (metadata, dict(metadata, draft=False), dict(metadata, target_commitish="other")):
                 def fake_api(path):
                     if "matching-refs" in path:

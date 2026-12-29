@@ -59,7 +59,7 @@ def checksum(file):
         return hashlib.file_digest(stream, "sha256").hexdigest()
 
 
-def validate_archives(directory):
+def validate_archives(directory, tag):
     require({f.name for f in directory.iterdir()} == ARCHIVES, "Expected exactly five desktop and five server archives")
     for name in sorted(ARCHIVES):
         file = directory / name
@@ -80,15 +80,18 @@ def validate_archives(directory):
                     "share/applications/io.github.ayasukaran.rread.desktop",
                 ])
         with zipfile.ZipFile(file) as archive:
+            if name.startswith("Rime-"):
+                require(archive.comment == f"Rime {tag} {name}".encode(), f"Wrong update tag for {name}")
             require(sorted(archive.namelist()) == sorted(expected), f"Unexpected files in {name}")
             require(archive.testzip() is None and all(f.file_size for f in archive.infolist()), f"Damaged {name}")
             if name.startswith("Rime-macos-"):
                 info = plistlib.loads(archive.read("Rime.app/Contents/Info.plist"))
-                require(info["CFBundleShortVersionString"] == VERSION and "SUFeedURL" not in info,
+                require(info["CFBundleShortVersionString"] == VERSION and "SUFeedURL" not in info
+                        and info["RimeReleaseTag"] == tag,
                         f"Wrong version or an update feed in {name}")
 
 
-def validate_apk(file):
+def validate_apk(file, tag):
     _, package = APKS[file.name]
     sdk = Path(os.environ["ANDROID_HOME"]) / "build-tools"
     tools = max(p for p in sdk.iterdir() if re.fullmatch(r"\d+\.\d+\.\d+", p.name))
@@ -96,9 +99,17 @@ def validate_apk(file):
     require(re.findall(r"certificate SHA-256 digest: (\w+)", cert) == [PREVIEW_CERT],
             f"Unexpected signing certificate for {file.name}")
     output = subprocess.check_output([tools / "aapt", "dump", "badging", file], text=True)
+    platform = "psp" if package.endswith(".psp") else "android"
+    gradle = (ROOT / "apps" / platform / "app" / "build.gradle.kts").read_text()
+    build = re.search(r"^\s*versionCode\s*=\s*(\d+)\s*$", gradle, re.MULTILINE)[1]
     require(f"package: name='{package}'" in output and f"versionName='{VERSION}'" in output
-            and "native-code: 'arm64-v8a'" in output and "application-debuggable" not in output,
+            and f"versionCode='{build}'" in output and "native-code: 'arm64-v8a'" in output
+            and "application-debuggable" not in output,
             f"Wrong package, version, ABI or build type for {file.name}")
+    with zipfile.ZipFile(file) as apk:
+        so = apk.read("lib/arm64-v8a/librime_bridge.so")
+        require(tag.encode() in so and b"/R-Open-Source/Rime/releases" in so,
+                f"Missing GitHub update channel or wrong tag for {file.name}")
 
 
 def release_notes(repo, tag, mobile):
@@ -135,7 +146,7 @@ def publish(directory):
     number = validate_tag(tag)
     require(subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip() == sha,
             "Checkout differs from the requested commit")
-    validate_archives(directory)
+    validate_archives(directory, tag)
     path = f"repos/{repo}/releases"
     refs = api(f"repos/{repo}/git/matching-refs/tags/{tag}")
     if any(r["ref"] == f"refs/tags/{tag}" for r in refs):
@@ -161,7 +172,7 @@ def publish(directory):
         with (directory / name).open("xb") as output:
             subprocess.run(["gh", "api", "-H", "Accept: application/octet-stream",
                             f"{path}/assets/{assets[name]['id']}"], stdout=output, check=True)
-        validate_apk(directory / name)
+        validate_apk(directory / name, tag)
     hashes = {name: checksum(directory / name) for name in sorted(ARCHIVES | mobile)}
     (directory / SUMS).write_text("".join(f"{value}  {name}\n" for name, value in hashes.items()))
     hashes[SUMS] = checksum(directory / SUMS)
