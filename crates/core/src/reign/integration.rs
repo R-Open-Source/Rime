@@ -7,8 +7,30 @@ use rime_protocol::{
     reign::{Block, Header, ShelfReply, pack},
 };
 use rusqlite::{Connection, params};
+use std::sync::{Arc, Mutex};
 use std::{env, fs, io::Write};
 use uuid::Uuid;
+
+#[derive(Default)]
+struct MemoryVault(Mutex<std::collections::HashMap<String, Vec<u8>>>);
+impl super::Vault for MemoryVault {
+    fn read(&self, key: &str) -> anyhow::Result<Vec<u8>> {
+        self.0
+            .lock()
+            .unwrap()
+            .get(key)
+            .cloned()
+            .ok_or_else(|| anyhow::anyhow!("No credential"))
+    }
+    fn write(&self, key: &str, bytes: &[u8]) -> anyhow::Result<()> {
+        self.0.lock().unwrap().insert(key.into(), bytes.into());
+        Ok(())
+    }
+    fn delete(&self, key: &str) -> anyhow::Result<()> {
+        self.0.lock().unwrap().remove(key);
+        Ok(())
+    }
+}
 
 fn login(client: &str, who: &str, device: bool) -> anyhow::Result<SyncConfig> {
     let request = Login::start(&env::var("RIME_TEST_PORTAL")?, client, device)?;
@@ -32,8 +54,35 @@ fn sync_across_devices() -> anyhow::Result<()> {
     assert_eq!(cfg.partition, mobile.partition);
     assert_eq!(cfg.partition, headset.partition);
     assert_ne!(cfg.partition, second.partition);
-    let remote = Remote::new(&cfg)?;
     let root = tempfile::tempdir()?;
+    let vault = Arc::new(MemoryVault::default());
+    let local = root.path().join("a");
+    let db = Library::open(&local)?;
+    let restore = || SyncConfig::restore(&local, "rime-desktop", vault.clone());
+    assert!(restore()?.is_none());
+    cfg.remember(&local, vault.clone(), false)?;
+    assert!(
+        restore().is_err(),
+        "second process must not rotate the same refresh token"
+    );
+    let marker: String = db.db.query_row(
+        "SELECT val FROM settings WHERE key='reign-account-v1'",
+        [],
+        |r| r.get(0),
+    )?;
+    Uuid::parse_str(&marker)?;
+    drop(cfg);
+    let (paused, enabled) = restore()?.unwrap();
+    assert!(!enabled);
+    paused.remember(&local, vault.clone(), true)?;
+    drop(paused);
+    let (cfg, enabled) = restore()?.unwrap();
+    assert!(enabled);
+    drop(db);
+    let remote = Remote::new(&cfg)?;
+    // Loading the saved account does not re-authorize data for another subject.
+    assert_eq!(cfg.partition, mobile.partition);
+
     let name = root.path().join("读完以后.txt");
     let text = "第一章 开端\n这里有一棵老树。\n第二章 海边\n月亮在天边。\n第三章 夜航\n".to_owned()
         + &"雨落下的时候，钟声刚刚响起。\n".repeat(65536);
@@ -135,6 +184,13 @@ fn sync_across_devices() -> anyhow::Result<()> {
     assert!(!response.conflict);
     let replay: Reply = remote.change("progress.put", id, &lost)?;
     assert_eq!(replay.head, response.head);
+    let mut modified = lost.clone();
+    modified.position = pos(0);
+    assert!(
+        remote
+            .change::<Reply>("progress.put", id, &modified)
+            .is_err()
+    );
     let mut a = Library::open(root.path().join("a"))?;
     let latest = Location { part: 2, offset: 2 };
     a.record_position(id, latest, 0.19, true)?;
@@ -340,6 +396,40 @@ fn sync_across_devices() -> anyhow::Result<()> {
     assert!(other.raw("block.get", block).is_err());
     assert!(a.sync(&second).is_err(), "cross-account uploads must fail");
     assert!(other.catalog(0)?.items.is_empty());
+    // A full incompressible comic block plus its header must fit a Route request
+    // AND response. This path is not exercised by a repetitive text fixture.
+    let full: Vec<u8> = (0..BLOCK + 65537).map(|i| (i % 251) as u8).collect();
+    let hash = digest(&full);
+    let data = Meta {
+        id: hash.clone(),
+        title: "大图.cbz".into(),
+        format: "cbz".into(),
+        bytes: full.len() as u64,
+        parts: 2,
+    };
+    let begin: Upload = other.request("book.begin", &data)?;
+    assert!(!begin.ready);
+    for (n, raw) in full.chunks(BLOCK).enumerate() {
+        let header = Header {
+            block: Block {
+                book: hash.clone(),
+                number: n as u64,
+            },
+            codec: "identity".into(),
+            sha256: digest(raw),
+        };
+        let reply: Upload = serde_json::from_slice(&other.raw("block.put", pack(&header, raw)?)?)?;
+        assert_eq!(reply.ready, n == 1);
+    }
+    let query = serde_json::to_vec(&Block {
+        book: hash.clone(),
+        number: 0,
+    })?;
+    let received = other.raw("block.get", query.clone())?;
+    let (header, bytes) = rime_protocol::reign::unpack(&received)?;
+    assert_eq!(header.codec, "identity");
+    assert_eq!(bytes, &full[..BLOCK]);
+    assert!(remote.raw("block.get", query).is_err());
     // A refresh changes the token while retaining the space and the current Route connection.
     cfg.inner
         .credentials
@@ -350,10 +440,31 @@ fn sync_across_devices() -> anyhow::Result<()> {
         .renew_at = std::time::Instant::now();
     assert_eq!(remote.catalog(0)?.items.len(), 2);
     cfg.logout()?;
+    assert!(vault.0.lock().unwrap().is_empty());
+    assert!(restore()?.is_none());
     assert!(a.sync(&cfg).is_err());
     assert!(remote.catalog(0).is_err());
     assert_eq!(b.sync(&mobile)?.sent_bytes, 0);
-    for session in [mobile, headset, second] {
+    let local_b = root.path().join("b");
+    mobile.remember(&local_b, vault.clone(), false)?;
+    mobile.forget()?;
+    assert!(SyncConfig::restore(&local_b, "rime-android", vault.clone())?.is_none());
+    mobile.remember(&local_b, vault.clone(), true)?;
+    mobile
+        .inner
+        .credentials
+        .lock()
+        .unwrap()
+        .as_ref()
+        .unwrap()
+        .saved
+        .as_ref()
+        .unwrap()
+        .rotating()?;
+    drop(mobile);
+    assert!(SyncConfig::restore(&local_b, "rime-android", vault.clone()).is_err());
+    assert!(vault.0.lock().unwrap().is_empty());
+    for session in [headset, second] {
         session.logout()?;
     }
     println!(

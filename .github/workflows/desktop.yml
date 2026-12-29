@@ -25,7 +25,7 @@ jobs:
         if: runner.os == 'Linux'
         run: |
           sudo apt-get update
-          sudo apt-get install -y pkg-config libfontconfig-dev libfreetype-dev libwayland-dev \
+          sudo apt-get install -y libdbus-1-dev pkg-config libfontconfig-dev libfreetype-dev libwayland-dev \
             libxkbcommon-dev libxkbcommon-x11-dev libxcb1-dev libvulkan-dev \
             libxcb-shape0-dev libxcb-xfixes0-dev libasound2-dev fonts-noto-cjk \
             xvfb xauth mesa-vulkan-drivers
@@ -34,7 +34,9 @@ jobs:
       - name: Test the shared library and protocol
         run: cargo +stable test --workspace --locked
       - name: Link the desktop executable
-        run: cargo +stable build --locked -p rime
+        run: |
+          cargo +stable build --locked -p rime --no-default-features
+          cargo +stable build --locked -p rime --features online
       - name: Verify a signed Sparkle delta with a temporary key
         if: runner.os == 'macOS'
         env:

@@ -29,6 +29,8 @@ final class BookStore: ObservableObject {
     #if !RIME_OFFLINE
     @Published var accountSheet = false
     @Published private(set) var connected = false
+    @Published private(set) var remembered = false
+    @Published private(set) var savingAccount = false
     @Published private(set) var account: ReignAccount?
     @Published private(set) var pending: ReignLogin?
     @Published var loginError = ""
@@ -51,6 +53,9 @@ final class BookStore: ObservableObject {
         }
         #endif
         home()
+        #if !RIME_OFFLINE
+        restoreLogin()
+        #endif
     }
 
     private func work<T: Sendable>(_ job: @escaping @Sendable (MobileLibrary) throws -> T,
@@ -156,21 +161,57 @@ final class BookStore: ObservableObject {
         loginError = ""
     }
 
-    func enable(_ on: Bool) {
-        guard !syncing, account != nil else { return }
+    private func restoreLogin() {
+        savingAccount = true
+        let db = library
+        Task {
+            do {
+                let restored = try await Task.detached {
+                    try restoreAccount(library: db, platform: "ios", vault: DeviceVault())
+                }.value
+                if let restored {
+                    account = restored.account
+                    remembered = true
+                    connected = restored.enabled
+                }
+            } catch { notice = error.localizedDescription }
+            savingAccount = false
+            if connected { schedule() }
+        }
+    }
+
+    func preferences(remember: Bool, enable: Bool) {
+        guard !savingAccount, !syncing, let account else { return }
+        let db = library
+        savingAccount = true
+        loginError = ""
         deferred?.cancel()
         queued = false
-        connected = on
-        notice = ""
-        if on {
-            accountSheet = false
-            sync()
+        Task {
+            do {
+                try await Task.detached {
+                    if remember { try account.remember(library: db, vault: DeviceVault(), enabled: enable) }
+                    else { try account.forget() }
+                }.value
+                let start = !connected && enable
+                remembered = remember
+                connected = enable
+                if start { accountSheet = false }
+            } catch {
+                loginError = error.localizedDescription
+                if !accountSheet { notice = loginError }
+            }
+            savingAccount = false
+            if connected && !accountSheet { schedule() }
         }
     }
 
     func logout() {
-        guard !syncing, let old = account else { return }
-        enable(false)
+        guard !syncing, !savingAccount, let old = account else { return }
+        deferred?.cancel()
+        queued = false
+        connected = false
+        remembered = false
         account = nil
         accountSheet = false
         Task {
@@ -266,7 +307,7 @@ final class BookStore: ObservableObject {
     }
 
     func sync() {
-        guard connected, let account else { return }
+        guard connected, !savingAccount, let account else { return }
         if syncing { queued = true; return }
         syncing = true
         let db = library

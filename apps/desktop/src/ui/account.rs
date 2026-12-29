@@ -84,7 +84,35 @@ impl Reader {
                 .child(label(status.to_owned(),13.,p.accent)))
                 .child(label(if enabled {"暂停后，书籍、书签和阅读记录仍会保留在本机。"}
                 else {"开启后会合并个人书库，上传和下载原书、进度、书签、划线和批注。改名、移入最近删除和恢复也会同步。"},13.,p.muted).flex_none());
-            if !state.active {
+            content = content
+                .child(
+                    afford("reign-remember", Action::Reign(Command::Remember), cx)
+                        .w_full()
+                        .flex_none()
+                        .py_1()
+                        .gap_2()
+                        .child(
+                            row()
+                                .size(px(18.))
+                                .flex_none()
+                                .justify_center()
+                                .rounded(px(5.))
+                                .border_1()
+                                .border_color(rgb(if state.remembered {
+                                    p.accent
+                                } else {
+                                    p.faint
+                                }))
+                                .when(state.remembered, |d| {
+                                    d.bg(rgb(p.accent)).child(glyph("check", 14., p.window))
+                                }),
+                        )
+                        .child(label("在这台设备保持登录", 13., p.ink)),
+                )
+                .when(!state.error.is_empty(), |d| {
+                    d.child(label(state.error.clone(), 13., p.accent).flex_none())
+                });
+            if !state.active && !state.saving {
                 actions = actions
                     .child(btn(
                         "退出登录",

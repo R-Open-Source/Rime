@@ -11,15 +11,32 @@ fn main() -> Result<()> {
     let key = include_str!("../publisher.pub").trim().to_owned();
     let package = reign_package::unpack(&data, &[key])?;
     let info = &package.info;
-    let clients:toml::Value=toml::from_str(include_str!("../clients.toml"))?;
-    ensure!(info.id()=="rime" && info.platform==platform,"Wrong service or architecture");
-    ensure!(!platform.starts_with("linux-")||!info.requires_loader,"Static Linux binary required");
-    ensure!(info.manifest_sha256==reign_package::hash(include_bytes!("../service.toml")) &&
-        serde_json::to_value(&info.clients)?==serde_json::to_value(&clients["clients"])?,
-        "Service or OAuth client manifest mismatch");
-    if let Some(binary)=args.next() {
-        ensure!(fs::read(binary)? == package.executable, "Signed binary differs from build");
+    let clients: toml::Value = toml::from_str(include_str!("../clients.toml"))?;
+    ensure!(
+        info.id() == "rime" && info.platform == platform,
+        "Wrong service or architecture"
+    );
+    ensure!(
+        !platform.starts_with("linux-") || !info.requires_loader,
+        "Static Linux binary required"
+    );
+    ensure!(
+        info.manifest_sha256 == reign_package::hash(include_bytes!("../service.toml"))
+            && serde_json::to_value(&info.clients)? == serde_json::to_value(&clients["clients"])?,
+        "Service or OAuth client manifest mismatch"
+    );
+    if let Some(binary) = args.next() {
+        ensure!(
+            fs::read(binary)? == package.executable,
+            "Signed binary differs from build"
+        );
     }
-    println!("Verified {} {} {} {}",info.id(),info.manifest.release,info.platform,info.executable_sha256);
+    println!(
+        "Verified {} {} {} {}",
+        info.id(),
+        info.manifest.release,
+        info.platform,
+        info.executable_sha256
+    );
     Ok(())
 }

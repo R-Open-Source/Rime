@@ -21,7 +21,7 @@ pub struct Store {
     server: String,
     pub(super) root: PathBuf,
     // Unrelated uploads can proceed concurrently without an unbounded lock map.
-    pub(super) writers: [Mutex<()>; 64],
+    pub(super) writers: [Mutex<Option<crate::files::Prefix>>; 64],
 }
 
 fn get<T: DeserializeOwned>(
@@ -97,6 +97,28 @@ fn reply(value: impl Serialize) -> Result<Vec<u8>> {
     Ok(serde_json::to_vec(&value)?)
 }
 
+// Bound cleanup per write. The sequence fence survives expiry of a replay entry.
+fn prune(table: &mut Writer<'_>, ns: &str, now: u64) -> Result<()> {
+    let start = format!("{ns}/expire/");
+    let end = format!("{start}{now:020}");
+    let expired = table
+        .range(start.as_str()..end.as_str())?
+        .take(32)
+        .map(|row| -> Result<_> {
+            let (k, v) = row?;
+            Ok((
+                k.value().to_owned(),
+                serde_json::from_slice::<String>(v.value())?,
+            ))
+        })
+        .collect::<Result<Vec<_>>>()?;
+    for (key, id) in expired {
+        table.remove(key.as_str())?;
+        table.remove(format!("{ns}/request/{id}").as_str())?;
+    }
+    Ok(())
+}
+
 impl Store {
     pub fn open(root: &Path) -> Result<Self> {
         fs::create_dir_all(root.join("objects"))?;
@@ -120,7 +142,7 @@ impl Store {
             db,
             server,
             root: root.join("objects"),
-            writers: std::array::from_fn(|_| Mutex::new(())),
+            writers: std::array::from_fn(|_| Mutex::new(None)),
         })
     }
 
@@ -209,23 +231,25 @@ impl Store {
                 p.position.part < item.meta.parts && p.position.offset <= 65536,
                 Code::InvalidArgument
             );
-            // Each device serializes its outbox. One receipt per device/book is
-            // sufficient to replay a lost acknowledgement without unbounded history.
-            let key = format!("{ns}/receipt/{id}/{}", p.device);
-            if let Some((old, result)) = get::<(Progress, Reply)>(table, &key)? {
-                if old == p {
-                    return Ok(result);
-                }
-                ensure!(old.op != p.op, Code::Conflict);
-                if old.seq >= p.seq {
-                    return Ok(Reply {
-                        conflict: item.head.position != p.position,
-                        head: item.head,
-                    });
-                }
+            // Route keys are unique across all books in this personal space. Commit the
+            // receipt with the progress and keep it for at least 24 hours after a lost reply.
+            let now = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)?
+                .as_secs();
+            prune(table, ns, now)?;
+            let request = format!("{ns}/request/{}", p.op);
+            let fingerprint = digest(&serde_json::to_vec(&(&id, &p))?);
+            if let Some((old, result)) = get::<(String, Reply)>(table, &request)? {
+                ensure!(old == fingerprint, Code::Conflict);
+                return Ok(result);
+            }
+            let device = format!("{ns}/seq/{id}/{}", p.device);
+            let fresh = get::<i64>(table, &device)?.is_none_or(|seq| seq < p.seq);
+            if fresh {
+                set(table, &device, &p.seq)?;
             }
             let changed = p.position != item.head.position;
-            let conflict = changed && p.base != item.head.revision;
+            let conflict = changed && (!fresh || p.base != item.head.revision);
             if !conflict && (changed || item.head.revision == 0) {
                 item.head.revision += 1;
                 item.head.position = p.position;
@@ -235,7 +259,12 @@ impl Store {
                 head: item.head,
                 conflict,
             };
-            set(table, &key, &(p, &result))?;
+            set(table, &request, &(fingerprint, &result))?;
+            set(
+                table,
+                &format!("{ns}/expire/{:020}/{}", now + 86400, p.op),
+                &p.op,
+            )?;
             Ok(result)
         })
     }

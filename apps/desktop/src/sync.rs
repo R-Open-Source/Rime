@@ -2,6 +2,33 @@ use super::*;
 use rime_core::{Login, SyncConfig};
 use std::time::Duration;
 
+struct SystemVault;
+
+impl SystemVault {
+    fn entry(key: &str) -> Result<keyring::Entry> {
+        Ok(keyring::Entry::new(
+            "io.github.ayasukaran.rread.reign",
+            key,
+        )?)
+    }
+}
+
+impl rime_core::Vault for SystemVault {
+    fn read(&self, key: &str) -> Result<Vec<u8>> {
+        Ok(Self::entry(key)?.get_secret()?)
+    }
+    fn write(&self, key: &str, data: &[u8]) -> Result<()> {
+        Self::entry(key)?.set_secret(data)?;
+        Ok(())
+    }
+    fn delete(&self, key: &str) -> Result<()> {
+        match Self::entry(key)?.delete_credential() {
+            Ok(()) | Err(keyring::Error::NoEntry) => Ok(()),
+            Err(e) => Err(e.into()),
+        }
+    }
+}
+
 #[derive(Clone, Copy)]
 pub(super) enum Command {
     Open,
@@ -9,6 +36,7 @@ pub(super) enum Command {
     Login,
     Enable,
     Pause,
+    Remember,
     Logout,
     Close,
 }
@@ -17,6 +45,8 @@ pub(super) struct Connection {
     pub config: Option<SyncConfig>,
     pub account: Option<SyncConfig>,
     pub shown: bool,
+    pub remembered: bool,
+    pub saving: bool,
     pub login: Option<Arc<Login>>,
     pub error: String,
     pub status: String,
@@ -28,13 +58,15 @@ pub(super) struct Connection {
 }
 impl Connection {
     pub fn connected_and_idle(&self) -> bool {
-        self.config.is_some() && !self.active
+        self.config.is_some() && !self.active && !self.saving
     }
     pub fn new() -> Self {
         Self {
             config: None,
             account: None,
             shown: false,
+            remembered: false,
+            saving: false,
             login: None,
             error: String::new(),
             status: String::new(),
@@ -54,8 +86,93 @@ impl Connection {
     }
 }
 impl Reader {
+    pub(super) fn restore_account(&mut self, cx: &mut Context<Self>) {
+        if !self.root.join("library.sqlite3").is_file() {
+            return;
+        }
+        self.sync.saving = true;
+        let root = self.root.clone();
+        let task = cx.background_spawn(async move {
+            SyncConfig::restore(&root, "rime-desktop", Arc::new(SystemVault))
+        });
+        cx.spawn(async move |this, cx| {
+            let result = task.await;
+            this.update(cx, |s, cx| {
+                s.sync.saving = false;
+                match result {
+                    Ok(Some((account, enabled))) => {
+                        s.sync.account = Some(account.clone());
+                        s.sync.remembered = true;
+                        s.sync.issuer.blur();
+                        if enabled {
+                            s.sync.config = Some(account);
+                            s.schedule(cx);
+                        }
+                    }
+                    Err(e) => s.notice = e.to_string(),
+                    _ => {}
+                }
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    fn account_preferences(&mut self, cmd: Command, cx: &mut Context<Self>) {
+        let Some(account) = self.sync.account.clone() else {
+            return;
+        };
+        let remember = self.sync.remembered ^ matches!(cmd, Command::Remember);
+        let enable = match cmd {
+            Command::Enable => true,
+            Command::Pause => false,
+            _ => self.sync.config.is_some(),
+        };
+        self.sync.saving = true;
+        self.sync.error.clear();
+        let root = self.root.clone();
+        let task = cx.background_spawn(async move {
+            if remember {
+                account.remember(&root, Arc::new(SystemVault), enable)
+            } else {
+                account.forget()
+            }
+        });
+        cx.spawn(async move |this, cx| {
+            let result = task.await;
+            this.update(cx, |s, cx| {
+                s.sync.saving = false;
+                match result {
+                    Ok(()) => {
+                        s.sync.remembered = remember;
+                        if matches!(cmd, Command::Enable) {
+                            s.sync.shown = false;
+                            s.sync.config = s.sync.account.clone();
+                            s.synchronize(cx);
+                        } else if matches!(cmd, Command::Pause) {
+                            s.sync.pause();
+                        }
+                    }
+                    Err(e) => {
+                        s.sync.error = e.to_string();
+                        if !s.sync.shown {
+                            s.notice = e.to_string();
+                        }
+                    }
+                }
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
+
     pub(super) fn account_command(&mut self, cmd: Command, cx: &mut Context<Self>) {
         use Command::*;
+        if self.sync.saving && !matches!(cmd, Close) {
+            return;
+        }
         match cmd {
             Open if self.sync.config.is_some() => self.synchronize(cx),
             Open | Account => {
@@ -110,13 +227,10 @@ impl Reader {
                     }
                 }
             }
-            Enable if self.sync.account.is_some() && !self.sync.active => {
-                self.sync.shown = false;
-                self.sync.config = self.sync.account.clone();
-                self.synchronize(cx);
-            }
-            Pause if !self.sync.active => self.sync.pause(),
+            Enable | Pause | Remember if !self.sync.active => self.account_preferences(cmd, cx),
             Logout if !self.sync.active => {
+                self.sync.remembered = false;
+                self.sync.error.clear();
                 self.sync.pause();
                 self.sync.shown = false;
                 if let Some(account) = self.sync.account.take() {
@@ -172,7 +286,7 @@ impl Reader {
         .detach();
     }
     pub(super) fn synchronize(&mut self, cx: &mut Context<Self>) {
-        if self.updates.installing() {
+        if self.updates.installing() || self.sync.saving {
             return;
         }
         let Some(cfg) = self.sync.config.clone() else {

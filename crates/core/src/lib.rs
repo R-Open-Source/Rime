@@ -16,7 +16,7 @@ pub mod updates;
 use anyhow::{Context, Result, ensure};
 pub use pages::{Layout, Page};
 #[cfg(feature = "online")]
-pub use reign::{Login, SyncConfig};
+pub use reign::{Login, SyncConfig, Vault};
 use rusqlite::{Connection, OptionalExtension, params};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};

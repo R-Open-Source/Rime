@@ -1,5 +1,6 @@
-//! Reign is opt-in. SDK credentials live only in this process, never in a
-//! book database, a JSON settings file, a callback URL or a UI event.
+//! Reign is opt-in. Only an explicit request to remember this device enables
+//! system credential storage. The library holds no token or login URL.
+mod vault;
 use anyhow::{Context, Result, ensure};
 use reign_client::{
     ReignClient, TokenResponse, Tokens,
@@ -13,6 +14,7 @@ use std::{
     time::{Duration, Instant},
 };
 use tokio::runtime::Runtime;
+pub use vault::Vault;
 
 pub struct Login {
     pub url: String,
@@ -31,6 +33,7 @@ impl Login {
             "请输入有效的 Reign 入口地址"
         );
         let client = ReignClient::new(&issuer, client_id)?;
+        let client_id = client_id.to_owned();
         let cancel = route::CancellationToken::new();
         let stop = cancel.clone();
         let (prompts, prompt) = mpsc::channel::<(String, Option<String>)>();
@@ -64,7 +67,7 @@ impl Login {
                     }
                 };
                 Ok(SyncConfig{ issuer, name, partition, inner:Arc::new(Session {
-                    client, runtime:rt, credentials:Mutex::new(Some(Credential::new(tokens)?)),
+                    client_id,client, runtime:rt, credentials:Mutex::new(Some(Credential::new(tokens)?)),
                 })})
             };
             if let Err(mpsc::SendError(Ok(account)))=done.send(authorize()) {
@@ -170,6 +173,8 @@ async fn discover(client: &ReignClient, tokens: &Tokens, issuer: &str) -> Result
 struct Credential {
     tokens: Tokens,
     renew_at: Instant,
+    saved: Option<vault::Binding>,
+    verify_identity: bool,
 }
 impl Credential {
     fn new(tokens: Tokens) -> Result<Self> {
@@ -180,11 +185,14 @@ impl Credential {
         );
         Ok(Self {
             tokens,
+            saved: None,
+            verify_identity: false,
             renew_at: Instant::now() + ttl.saturating_sub(Duration::from_secs(65)),
         })
     }
 }
 struct Session {
+    client_id: String,
     client: ReignClient,
     runtime: Runtime,
     credentials: Mutex<Option<Credential>>,
@@ -207,12 +215,14 @@ impl SyncConfig {
             .map_err(|_| anyhow::anyhow!("登录状态不可用"))?
             .take();
         if let Some(old) = old {
+            let cleared = old.saved.map(|s| s.clear()).transpose();
             session
                 .runtime
                 .block_on(session.client.revoke(&old.tokens))
                 .map_err(|_| {
                     anyhow::anyhow!("已退出本机，未能撤销远端授权，请在 Reign「我的账号」中撤销")
                 })?;
+            cleared?;
         }
         Ok(())
     }
@@ -231,10 +241,36 @@ impl Session {
             .lock()
             .map_err(|_| anyhow::anyhow!("请重新登录 Reign"))?;
         if state.as_ref().is_some_and(|c| Instant::now() >= c.renew_at) {
+            // An unavailable portal should not discard the saved login. Only
+            // consume a refresh token after a successful endpoint discovery.
+            if let Some(binding) = state.as_ref().and_then(|c| c.saved.as_ref()) {
+                self.runtime
+                    .block_on(self.client.route_config())
+                    .context("Reign 入口暂不可用")?;
+                binding.rotating()?;
+            }
             let old = state.take().context("请重新登录 Reign")?;
             let token = old.tokens.refresh_token().context("请重新登录 Reign")?;
-            let fresh = self.runtime.block_on(self.client.refresh(token.secret()))?;
-            *state = Some(Credential::new(fresh)?);
+            let fresh = match self.runtime.block_on(self.client.refresh(token.secret())) {
+                Ok(fresh) => fresh,
+                Err(error) => {
+                    if let Some(binding) = old.saved {
+                        let _ = binding.clear();
+                    }
+                    return Err(error);
+                }
+            };
+            let mut next = Credential::new(fresh)?;
+            if let Some(mut saved) = old.saved {
+                if let Err(e) = saved.renewed(&next.tokens) {
+                    let _ = saved.clear();
+                    let _ = self.runtime.block_on(self.client.revoke(&next.tokens));
+                    return Err(e);
+                }
+                next.verify_identity = old.verify_identity;
+                next.saved = Some(saved);
+            }
+            *state = Some(next);
             if let Some(conn) = connection {
                 self.runtime.block_on(
                     self.client
@@ -242,14 +278,22 @@ impl Session {
                 )?;
             }
         }
-        let result = call(&state.as_ref().context("请重新登录 Reign")?.tokens);
+        let current = state.as_mut().context("请重新登录 Reign")?;
+        if current.verify_identity {
+            let binding = current.saved.as_ref().context("请重新登录 Reign")?;
+            binding.verify(self, &current.tokens)?;
+            current.verify_identity = false;
+        }
+        let result = call(&current.tokens);
         if result
             .as_ref()
             .err()
             .and_then(|e| e.downcast_ref::<route::Code>())
             .is_some_and(|code| matches!(code, route::Code::Unauthenticated | route::Code::Revoked))
         {
-            *state = None;
+            if let Some(saved) = state.take().and_then(|c| c.saved) {
+                let _ = saved.clear();
+            }
             anyhow::bail!("授权已失效，请重新登录 Reign");
         }
         result
@@ -286,7 +330,7 @@ impl Remote {
         } else {
             Codec::Json
         };
-        let open = Open::new(
+        let mut open = Open::new(
             SERVICE,
             API,
             operation,
@@ -295,6 +339,10 @@ impl Remote {
             Protection::Transport,
             60_000,
         );
+        if operation == "progress.put" {
+            let progress: Change<rime_protocol::Progress> = serde_json::from_slice(&bytes)?;
+            open.idempotency_key = Some(progress.value.op);
+        }
         s.authenticated(Some(&self.connection), |_| {
             Ok(s.runtime.block_on(self.connection.unary(open, bytes))?)
         })

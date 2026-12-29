@@ -6,6 +6,9 @@ use uuid::Uuid;
 
 #[test]
 fn manifests_match_client_and_gateway_contract() {
+    assert!(reign_package::valid_key(
+        include_str!("../publisher.pub").trim()
+    ));
     let service: toml::Value = toml::from_str(include_str!("../service.toml")).unwrap();
     let clients: toml::Value = toml::from_str(include_str!("../clients.toml")).unwrap();
     assert_eq!(service["service_id"].as_str(), Some(SERVICE));
@@ -28,7 +31,9 @@ fn manifests_match_client_and_gateway_contract() {
         assert_eq!(op["protection"].as_str(), Some("transport"));
         assert_eq!(
             op["retry"].as_str(),
-            Some(if scope(name) == Some("rime:read") {
+            Some(if name == "progress.put" {
+                "keyed"
+            } else if scope(name) == Some("rime:read") {
                 "safe"
             } else {
                 "never"

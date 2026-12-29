@@ -8,7 +8,7 @@ fi
 export IPHONEOS_DEPLOYMENT_TARGET=17.0
 edition="${RIME_EDITION:-online}"
 ./scripts/mobile-bindings.sh ios "$edition"
-features=()
+features=(--no-default-features)
 if [[ "$edition" == online ]]; then features=(--features online); fi
 sim=aarch64-apple-ios-sim
 if [[ "$(uname -m)" == x86_64 ]]; then sim=x86_64-apple-ios; fi

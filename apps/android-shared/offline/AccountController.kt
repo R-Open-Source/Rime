@@ -10,6 +10,7 @@ internal const val EDITION = "Offline"
 // No authentication bindings, background jobs, or account controls in this source set.
 @Suppress("UNUSED_PARAMETER")
 internal class AccountController(
+    context: android.content.Context,
     scope: CoroutineScope,
     repo: ReaderRepository,
     state: MutableStateFlow<ReaderUiState>

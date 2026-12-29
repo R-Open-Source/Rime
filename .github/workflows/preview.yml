@@ -71,7 +71,7 @@ jobs:
         if: runner.os == 'Linux'
         run: |
           sudo apt-get update
-          sudo apt-get install -y build-essential pkg-config libfontconfig-dev libfreetype-dev \
+          sudo apt-get install -y build-essential libdbus-1-dev pkg-config libfontconfig-dev libfreetype-dev \
             libwayland-dev libxkbcommon-dev libxkbcommon-x11-dev libxcb1-dev \
             libxcb-shape0-dev libxcb-xfixes0-dev libvulkan-dev libasound2-dev
       - uses: actions/setup-python@v5
@@ -98,9 +98,9 @@ jobs:
             flags=(--locked --release --no-default-features)
             if [[ "$edition" == online ]]; then flags+=(--features online); fi
             cargo build -p rime "${flags[@]}"
-            tests=()
+            tests=("${flags[@]}")
             if [[ -n "${CARGO_BUILD_TARGET:-}" ]]; then tests+=(--no-run); fi
-            cargo test -p rime -p rime-core -p rime-protocol "${flags[@]}" "${tests[@]}"
+            cargo test -p rime -p rime-core -p rime-protocol "${tests[@]}"
             if [[ "$RUNNER_OS" == macOS ]]; then
               ./scripts/macos.sh
               base="target/${CARGO_BUILD_TARGET:+$CARGO_BUILD_TARGET/}release"

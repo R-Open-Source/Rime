@@ -56,6 +56,7 @@ impl Library {
         );
         Ok(())
     }
+    /// Skip fully acknowledged books. A large unchanged shelf needs no per-book requests.
     /// An offline reader can move a book to the trash straight after reading.
     /// Push outstanding records for those known originals, without registering
     /// a discarded import or sending its contents to the server.
@@ -63,7 +64,7 @@ impl Library {
         let mut query = self.db.prepare(&format!(
             "SELECT {FIELDS}, u.book IS NOT NULL AS known FROM books
              LEFT JOIN uploaded u ON u.book=books.id
-             WHERE NOT EXISTS(SELECT 1 FROM shelf WHERE book=books.id AND trashed)
+             WHERE (u.book IS NULL AND NOT EXISTS(SELECT 1 FROM shelf WHERE book=books.id AND trashed))
                 OR (u.book IS NOT NULL AND
                     (books.dirty OR EXISTS(SELECT 1 FROM marks WHERE book=books.id AND dirty)
                      OR EXISTS(SELECT 1 FROM annotations WHERE book=books.id AND dirty)

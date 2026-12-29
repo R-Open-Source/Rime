@@ -98,7 +98,7 @@ private struct RootView: View {
                 #if !RIME_OFFLINE
                 Button { store.accountSheet = true } label: {
                     Label("Reign 账号与同步", systemImage: store.connected ? "icloud.fill" : "icloud")
-                }.labelStyle(.iconOnly).accessibilityIdentifier("connect")
+                }.labelStyle(.iconOnly).accessibilityIdentifier("connect").disabled(store.savingAccount)
                 #endif
             }
             Button { night.toggle() } label: {
@@ -170,7 +170,7 @@ private struct AboutReader: View {
                     Text("书籍、阅读进度和书签默认保存在本机。无广告、跟踪或第三方统计。系统备份由设备设置决定。")
                     #if !RIME_OFFLINE
                     Text("登录 Reign 和同步书库均为可选功能。开启同步后，书籍原件、书名、进度、书签、划线、批注和删除状态会与个人空间同步。")
-                    Text("点云朵可暂停同步或退出登录。退出不会删除本机或个人空间的书籍。")
+                    Text("点云朵可暂停同步或退出登录。勾选保持登录后，授权保存在本机钥匙串。退出不会删除本机或个人空间的书籍。")
                     #endif
                     Link("完整隐私政策", destination: URL(string: "\(project)/blob/main/docs/privacy.md")!)
                 }
@@ -205,18 +205,23 @@ private struct AccountSheet: View {
                         Text(account.issuer()).foregroundStyle(.secondary)
                     }
                     Section {
-                        Toggle("同步书库", isOn: Binding(get: { store.connected }, set: store.enable))
-                            .disabled(store.syncing)
+                        Toggle("在这台设备保持登录", isOn: Binding(get: { store.remembered }, set: {
+                            store.preferences(remember: $0, enable: store.connected)
+                        })).disabled(store.syncing || store.savingAccount)
+                        Toggle("同步书库", isOn: Binding(get: { store.connected }, set: {
+                            store.preferences(remember: store.remembered, enable: $0)
+                        }))
+                            .disabled(store.syncing || store.savingAccount)
                         if store.connected {
                             Button(store.syncing ? "正在同步…" : "立即同步") {
                                 store.accountSheet = false
                                 store.sync()
-                            }.disabled(store.syncing)
+                            }.disabled(store.syncing || store.savingAccount)
                         }
                     } footer: {
                         Text("开启后会合并个人书库，上传和下载原书、进度、书签、划线和批注。改名、移入最近删除和恢复也会同步。")
                     }
-                    Button("退出登录", role: .destructive) { store.logout() }.disabled(store.syncing)
+                    Button("退出登录", role: .destructive) { store.logout() }.disabled(store.syncing || store.savingAccount)
                 } else if store.pending != nil {
                     Section {
                         ProgressView("在浏览器中确认登录，完成后回到 Rime。")
@@ -234,8 +239,8 @@ private struct AccountSheet: View {
                     } footer: {
                         Text("填写本机 Reign Portal 或 HTTPS 账号地址。登录后可单独开启书库同步。")
                     }
-                    if !store.loginError.isEmpty { Text(store.loginError).foregroundStyle(.secondary) }
                 }
+                if !store.loginError.isEmpty { Text(store.loginError).foregroundStyle(.secondary) }
             }
             .navigationTitle("Reign")
             .navigationBarTitleDisplayMode(.inline)

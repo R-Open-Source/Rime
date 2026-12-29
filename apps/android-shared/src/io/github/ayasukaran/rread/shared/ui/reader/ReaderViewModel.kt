@@ -19,7 +19,7 @@ class ReaderViewModel(private val repo: ReaderRepository, app: Context) : ViewMo
     val state = mutable.asStateFlow()
     private val current get() = mutable.value
     private var layout = Layout()
-    internal val account = AccountController(viewModelScope, repo, mutable)
+    internal val account = AccountController(app.applicationContext, viewModelScope, repo, mutable)
     private var resized = false
     private val previews = object : LruCache<String, Bitmap>(8 * 1024 * 1024) {
         override fun sizeOf(key: String, value: Bitmap) = value.allocationByteCount

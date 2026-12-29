@@ -7,11 +7,51 @@ use sha2::{Digest, Sha256};
 use std::{
     fs::{self, File, OpenOptions},
     io::{Read, Seek, SeekFrom, Write},
+    path::{Path, PathBuf},
     sync::MutexGuard,
+    time::SystemTime,
 };
 
+/// A bounded, disposable cache avoids rereading a whole comic on the final
+/// request. Recompute from disk after restart, eviction, or a changed partial.
+pub(super) struct Prefix {
+    path: PathBuf,
+    bytes: u64,
+    modified: SystemTime,
+    state: Sha256,
+}
+
+fn resume(
+    slot: Option<Prefix>,
+    path: &Path,
+    meta: &fs::Metadata,
+    cancel: &CancellationToken,
+) -> Result<Sha256> {
+    if let Some(prefix) = slot
+        && prefix.path == path
+        && prefix.bytes == meta.len()
+        && prefix.modified == meta.modified()?
+    {
+        return Ok(prefix.state);
+    }
+    let mut hash = Sha256::new();
+    if meta.len() != 0 {
+        let mut file = File::open(path)?;
+        let mut buf = vec![0; BLOCK];
+        loop {
+            active(cancel)?;
+            let n = file.read(&mut buf)?;
+            if n == 0 {
+                break;
+            }
+            hash.update(&buf[..n]);
+        }
+    }
+    Ok(hash)
+}
+
 impl Store {
-    fn slot(&self, ns: &str, id: &str) -> Result<MutexGuard<'_, ()>> {
+    fn slot(&self, ns: &str, id: &str) -> Result<MutexGuard<'_, Option<Prefix>>> {
         ensure!(valid_id(id), Code::InvalidArgument);
         let key = Sha256::digest([ns.as_bytes(), id.as_bytes()].concat());
         self.writers[key[0] as usize % self.writers.len()]
@@ -57,7 +97,7 @@ impl Store {
     ) -> Result<Upload> {
         let (header, wire) = unpack(packet).map_err(|_| Code::InvalidArgument)?;
         let Block { book: id, number } = header.block;
-        let _writer = self.slot(ns, &id)?;
+        let mut writer = self.slot(ns, &id)?;
         let item = self.item(ns, &id)?;
         let len = item.meta.block_len(number).ok_or(Code::InvalidArgument)?;
         let dir = self.root.join(ns);
@@ -72,32 +112,36 @@ impl Store {
         let path = dir.join(format!("{id}.part"));
         active(cancel)?;
         let mut file = OpenOptions::new().create(true).append(true).open(&path)?;
-        let start = file.metadata()?.len();
+        let meta = file.metadata()?;
+        let start = meta.len();
         ensure!(start == number * BLOCK as u64, Code::Conflict);
+        let mut hasher = resume(writer.take(), &path, &meta, cancel)?;
+        hasher.update(&raw);
+        active(cancel)?;
         file.write_all(&raw)?;
         file.sync_data()?;
+        let meta = file.metadata()?;
         drop(file);
         let offset = start + len as u64;
         let ready = offset == item.meta.bytes;
-        if ready {
-            let mut file = File::open(&path)?;
-            let mut hasher = Sha256::new();
-            let mut buf = vec![0; BLOCK];
-            loop {
-                active(cancel)?;
-                let n = file.read(&mut buf)?;
-                if n == 0 {
-                    break;
-                }
-                hasher.update(&buf[..n]);
-            }
-            drop(file);
+        ensure!(meta.len() == offset, Code::Internal);
+        if !ready {
+            *writer = Some(Prefix {
+                path,
+                bytes: offset,
+                modified: meta.modified()?,
+                state: hasher,
+            });
+        } else {
             if format!("{:x}", hasher.finalize()) != id {
                 fs::remove_file(path)?;
                 return Err(Code::InvalidArgument.into());
             }
             active(cancel)?;
             fs::rename(path, dir.join(&id))?;
+            let mut permissions = meta.permissions();
+            permissions.set_readonly(true);
+            fs::set_permissions(dir.join(&id), permissions)?;
             #[cfg(unix)]
             File::open(&dir)?.sync_all()?;
             // A crash between rename and commit is healed by the next book.begin.

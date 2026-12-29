@@ -83,7 +83,7 @@ scope = "rime:write"
 request_max = 2048
 response_max = 1024
 deadline_ms = 60000
-retry = "never"
+retry = "keyed"
 
 [[operations]]
 name = "marks.list"

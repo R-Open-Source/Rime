@@ -4,6 +4,13 @@ import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.selection.toggleable
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.semantics.Role
+import uniffi.rime_bridge.restoreAccount
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.*
@@ -24,6 +31,7 @@ import uniffi.rime_bridge.ReignLogin
 internal const val EDITION = "Online"
 
 internal class AccountController(
+    context: Context,
     private val viewModelScope: CoroutineScope,
     private val repo: ReaderRepository,
     private val mutable: MutableStateFlow<ReaderUiState>
@@ -34,9 +42,59 @@ internal class AccountController(
     private var waiting by mutableStateOf(false)
     private var error by mutableStateOf("")
     private var address by mutableStateOf(TextFieldValue("http://localhost:8780", TextRange(0,21)))
+    private val vault = DeviceVault(context)
+    private val client = if (context.packageName.endsWith(".psp")) "pico" else "android"
+    private var remembered by mutableStateOf(false)
+    private var saving by mutableStateOf(true)
     private var generation = 0
     private var delayed: Job? = null
     private var again = false
+
+    init {
+        viewModelScope.launch {
+            try {
+                val saved = withContext(Dispatchers.IO) { restoreAccount(repo.db, client, vault) }
+                if (saved != null) {
+                    session = saved.account
+                    remembered = true
+                    mutable.update { it.copy(connected = saved.enabled) }
+                }
+            } catch (cancel: CancellationException) {
+                throw cancel
+            } catch (cause: Exception) {
+                mutable.update { it.copy(message = describe(cause)) }
+            } finally {
+                saving = false
+                if (current.connected) schedule()
+            }
+        }
+    }
+
+    private fun configure(account: ReignAccount, remember: Boolean, enabled: Boolean) {
+        if (saving || current.syncing) return
+        saving = true
+        error = ""
+        delayed?.cancel()
+        val changed = enabled != current.connected
+        viewModelScope.launch {
+            try {
+                withContext(Dispatchers.IO) {
+                    if (remember) account.remember(repo.db, vault, enabled) else account.forget()
+                }
+                remembered = remember
+                if (changed && enabled) mutable.update { it.copy(accountOpen = false, connected = true) }
+                else if (changed) pause()
+            } catch (cancel: CancellationException) {
+                throw cancel
+            } catch (cause: Exception) {
+                error = describe(cause)
+                if (!current.accountOpen) mutable.update { it.copy(message = error) }
+            } finally {
+                saving = false
+                if (current.connected && !current.accountOpen) schedule()
+            }
+        }
+    }
 
     private fun describe(cause: Throwable) =
         (cause as? ReaderException.Failed)?.detail ?: "操作失败，请检查 Reign 入口和系统浏览器"
@@ -45,7 +103,7 @@ internal class AccountController(
     fun Button() {
         val state by mutable.collectAsState()
         Command(if (state.syncing) "同步中" else if (session == null) "登录" else "账号",
-            state.accountOpen, !state.busy && !state.syncing) {
+            state.accountOpen, !state.busy && !state.syncing && !saving) {
             if (state.accountOpen) dismiss()
             else mutable.update { it.copy(accountOpen = true, recentlyRemoved = null) }
         }
@@ -68,19 +126,30 @@ internal class AccountController(
                     Label(if (state.connected) "个人书库同步已开启。暂停后仍可在本机阅读。"
                         else "开启后将合并个人书库。原书、进度、书签、笔记、改名和最近删除会在设备间同步。",
                         lines = 6)
+                    val colors = LocalPalette.current
+                    Row(Modifier.fillMaxWidth().toggleable(remembered, enabled = !state.syncing && !saving,
+                        role = Role.Checkbox, onValueChange = { configure(account, it, state.connected) })
+                        .padding(vertical = 10.dp), verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        val shape = RoundedCornerShape(6.dp)
+                        Box(Modifier.size(24.dp).border(1.dp, colors.accent, shape)
+                            .background(if (remembered) colors.accent else colors.paper, shape),
+                            contentAlignment = Alignment.Center) {
+                            if (remembered) Label("✓", color = colors.background, size = 15)
+                        }
+                        Label("在这台设备保持登录")
+                    }
                     Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        if (state.connected) Command("立即同步", true, !state.syncing) {
+                        if (state.connected) Command("立即同步", true, !state.syncing && !saving) {
                             dismiss()
                             synchronize()
                         }
-                        Command(if (state.connected) "暂停同步" else "开启同步", !state.connected, !state.syncing) {
-                            if (state.connected) pause() else {
-                                mutable.update { it.copy(accountOpen = false, connected = true) }
-                                synchronize()
-                            }
+                        Command(if (state.connected) "暂停同步" else "开启同步",
+                            !state.connected, !state.syncing && !saving) {
+                            configure(account, remembered, !state.connected)
                         }
                     }
-                    Command("退出登录", enabled = !state.syncing) { logout(account) }
+                    Command("退出登录", enabled = !state.syncing && !saving) { logout(account) }
                 }
                 waiting -> {
                     val code = prompt?.code()
@@ -106,7 +175,7 @@ internal class AccountController(
     }
 
     private fun login(context: Context, spatial: Boolean) {
-        if (waiting || session != null) return
+        if (waiting || session != null || saving) return
         val id = ++generation
         val issuer = address.text.trim()
         error = ""
@@ -115,7 +184,7 @@ internal class AccountController(
             var auth: ReignLogin? = null
             try {
                 val prompt = withContext(Dispatchers.IO) {
-                    ReignLogin(issuer, if (spatial) "pico" else "android")
+                    ReignLogin(issuer, client)
                 }
                 auth = prompt
                 if (id != generation) return@launch
@@ -160,6 +229,7 @@ internal class AccountController(
     private fun logout(account: ReignAccount) {
         pause()
         session = null
+        remembered = false
         dismiss()
         viewModelScope.launch {
             val message = withContext(Dispatchers.IO) {
@@ -188,7 +258,7 @@ internal class AccountController(
     }
 
     fun schedule() {
-        if (!current.connected) return
+        if (!current.connected || saving) return
         delayed?.cancel()
         delayed = viewModelScope.launch {
             if (current.reading != null) delay(1400)
@@ -197,7 +267,7 @@ internal class AccountController(
     }
 
     fun synchronize() {
-        if (!current.connected) return
+        if (!current.connected || saving) return
         val active = session ?: return
         if (current.syncing) {
             again = true

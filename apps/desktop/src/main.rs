@@ -185,6 +185,10 @@ impl Reader {
         }
         r.start_updater(window, cx);
         r.library(paths, cx);
+        #[cfg(feature = "online")]
+        if !cx.is_test() {
+            r.restore_account(cx);
+        }
         r
     }
     fn library(&mut self, paths: Vec<PathBuf>, cx: &mut Context<Self>) {
@@ -404,7 +408,7 @@ impl Reader {
     fn syncing(&self) -> bool {
         #[cfg(feature = "online")]
         {
-            self.sync.active
+            self.sync.active || self.sync.saving
         }
         #[cfg(not(feature = "online"))]
         {
