@@ -60,6 +60,14 @@ jobs:
           done
           adb shell input keyevent 82
           ./scripts/gradle.sh android :app:connectedOfflineDebugAndroidTest :app:connectedOnlineDebugAndroidTest --continue
+          ./scripts/android-switch.sh
+      - name: Save only the test document screenshots
+        uses: actions/upload-artifact@v4
+        with:
+          name: Android-editions
+          path: ${{ runner.temp }}/android-screens
+          if-no-files-found: error
+          retention-days: 3
       - uses: actions/upload-artifact@v4
         if: failure()
         with:
