@@ -21,6 +21,7 @@ class ReaderViewModel(private val repo: ReaderRepository, app: Context) : ViewMo
     private var layout = Layout()
     internal val account = AccountController(app.applicationContext, viewModelScope, repo, mutable)
     private var resized = false
+    private var pendingJump: Pair<String, Anchor>? = null
     private val previews = object : LruCache<String, Bitmap>(8 * 1024 * 1024) {
         override fun sizeOf(key: String, value: Bitmap) = value.allocationByteCount
     }
@@ -49,9 +50,15 @@ class ReaderViewModel(private val repo: ReaderRepository, app: Context) : ViewMo
                 mutable.update { it.copy(message = describe(error)) }
             } finally {
                 mutable.update { it.copy(busy = false) }
-                if (resized) {
-                    resized = false
-                    current.reading?.let { open(it.book, null) }
+                val jump = pendingJump
+                val reflow = resized
+                pendingJump = null
+                resized = false
+                current.reading?.let { reading ->
+                    when {
+                        jump != null && jump.first == reading.book.id -> open(reading.book, jump.second)
+                        reflow -> open(reading.book, null)
+                    }
                 }
             }
         }
@@ -92,7 +99,8 @@ class ReaderViewModel(private val repo: ReaderRepository, app: Context) : ViewMo
         val view = layout
         val previous = current.reading
         work({ repo.read(book, at, view, previous) }) { new ->
-            mutable.update { it.copy(reading = new, panel = false) }
+            // The reader may have opened the outline while this page was loading.
+            mutable.update { it.copy(reading = new) }
             if (at != null || previous == null) schedule()
         }
     }
@@ -131,7 +139,13 @@ class ReaderViewModel(private val repo: ReaderRepository, app: Context) : ViewMo
                 mutable.update { it.copy(books = books, message = "书名已更新") }
                 schedule()
             }
-            is Event.Jump -> if (reading != null) open(reading.book, event.at)
+            is Event.Jump -> if (reading != null) {
+                // Dismiss the current outline on selection. Never close one
+                // opened later, or discard a chapter chosen during reflow.
+                if (current.panel) mutable.update { it.copy(panel = false) }
+                if (current.busy) pendingJump = reading.book.id to event.at
+                else open(reading.book, event.at)
+            }
             is Event.Font -> mutable.update { it.copy(font = (it.font + event.delta).coerceIn(15, 36)) }
             is Event.Notice -> mutable.update { it.copy(message = event.message, recentlyRemoved = null) }
             is Event.Resize -> if (layout != event.layout) {
