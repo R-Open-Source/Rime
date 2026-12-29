@@ -8,7 +8,7 @@ final class ReaderUITests: XCTestCase {
         addTeardownBlock { [weak self] in
             guard (self?.testRun?.failureCount ?? 0) > 0, app.state == .runningForeground else { return }
             // Inspect a single immutable snapshot. Fetching a live element at
-            // each index can time out again while a menu or alert disappears.
+            // each index can time out again while a menu or sheet disappears.
             guard let root = try? app.snapshot() else { return }
             var pending = [root]
             var controls: [String] = []
@@ -81,13 +81,20 @@ final class ReaderUITests: XCTestCase {
             format: "identifier == %@ AND label CONTAINS[c] %@", bookID, "Ferry"
         )).firstMatch
         XCTAssertTrue(renamed.waitForExistence(timeout: 8))
-        control(more, in: app).tap()
-        control("delete-book", label: "删除", in: app).tap()
-        // The confirmation is a button on both devices. Avoid scanning
-        // every descendant of the shelf while the alert is transitioning.
-        let confirm = app.buttons.matching(NSPredicate(format: "label == %@", "移至最近删除")).firstMatch
-        waitForTapTarget(confirm, name: "移至最近删除")
-        confirm.tap()
+        func showRemoval() {
+            let menu = control(more, in: app)
+            waitForTapTarget(menu, name: more)
+            menu.tap()
+            control("delete-book", label: "删除", in: app).tap()
+            waitForTapTarget(app.buttons["confirm-trash"], name: "移至最近删除")
+            XCTAssertEqual(app.staticTexts["trash-book-title"].label, "Ferry")
+        }
+        showRemoval()
+        tap("cancel-trash", in: app)
+        waitForTapTarget(renamed, name: "取消后原书可读")
+        XCTAssertFalse(app.buttons["undo-trash"].exists)
+        showRemoval()
+        app.buttons["confirm-trash"].tap()
         XCTAssertTrue(app.buttons["undo-trash"].waitForExistence(timeout: 8))
         let trash = app.buttons["filter-trash"]
         XCTAssertTrue(trash.waitForExistence(timeout: 8))

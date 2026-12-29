@@ -44,8 +44,23 @@ jobs:
       - name: Archive the device app and check resources without signing
         run: ./scripts/ios-archive.sh "$RUNNER_TEMP/Rime.xcarchive"
       - name: Verify reading, restart and upgrade on iPhone
+        id: iphone
         if: ${{ !cancelled() && steps.bridge.outcome == 'success' }}
         run: ./scripts/ios-simulator.sh iphone
+      - name: Save the failed iPhone checkpoint before starting the iPad
+        if: ${{ !cancelled() && steps.iphone.outcome == 'failure' }}
+        run: |
+          if [[ -f "$RUNNER_TEMP/iphone-tests.log" ]]; then
+            grep -E 'ReaderUITests.swift:[0-9]+:|Rime controls|^ +t = |Test Case .*failed' "$RUNNER_TEMP/iphone-tests.log" \
+              | tail -80 > "$RUNNER_TEMP/iphone-checkpoint.txt" || true
+          fi
+      - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() && steps.iphone.outcome == 'failure' }}
+        with:
+          name: iphone-checkpoint-${{ matrix.edition }}
+          path: ${{ runner.temp }}/iphone-checkpoint.txt
+          if-no-files-found: ignore
+          retention-days: 2
       - name: Verify reading, restart and upgrade on iPad
         if: ${{ !cancelled() && steps.bridge.outcome == 'success' }}
         run: ./scripts/ios-simulator.sh ipad
