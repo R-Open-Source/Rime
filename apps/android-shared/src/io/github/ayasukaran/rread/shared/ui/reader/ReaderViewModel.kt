@@ -13,7 +13,8 @@ import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.*
 import uniffi.rime_bridge.ReaderException
 
-class ReaderViewModel(private val repo: ReaderRepository) : ViewModel() {
+class ReaderViewModel(private val repo: ReaderRepository, app: Context) : ViewModel() {
+    internal val updates = SoftwareUpdates(app, viewModelScope)
     private val mutable = MutableStateFlow(ReaderUiState())
     val state = mutable.asStateFlow()
     private val current get() = mutable.value
@@ -217,6 +218,7 @@ class ReaderViewModel(private val repo: ReaderRepository) : ViewModel() {
     }
 
     override fun onCleared() {
+        updates.stop()
         previews.evictAll()
         repo.close()
     }
@@ -225,6 +227,6 @@ class ReaderViewModel(private val repo: ReaderRepository) : ViewModel() {
         private val app = context.applicationContext
         @Suppress("UNCHECKED_CAST")
         override fun <T : ViewModel> create(modelClass: Class<T>): T =
-            ReaderViewModel(RustBooks(app)) as T
+            ReaderViewModel(RustBooks(app), app) as T
     }
 }

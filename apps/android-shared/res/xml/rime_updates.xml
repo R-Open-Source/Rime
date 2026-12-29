@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<paths>
+    <!-- Only verified APKs, never the library, books or sync configuration. -->
+    <cache-path name="updates" path="rime-updates/" />
+</paths>

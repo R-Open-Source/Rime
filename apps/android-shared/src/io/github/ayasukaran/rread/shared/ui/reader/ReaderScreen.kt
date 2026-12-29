@@ -28,13 +28,16 @@ fun ReaderScreen(
     val state by model.state.collectAsStateWithLifecycle()
     val colors = if (state.dark) night else day
     val dispatch = model::dispatch
+    val updates = model.updates
+    var showUpdates by rememberSaveable { mutableStateOf(false) }
     LaunchedEffect(state.dark) { onTheme(state.dark) }
     if (!spatial) BackHandler(state.reading != null || state.pendingServer != null) { dispatch(Event.Back) }
     CompositionLocalProvider(LocalPalette provides colors, SpatialWindow provides spatial) {
         val reading = state.reading
         var managedId by rememberSaveable { mutableStateOf<String?>(null) }
         LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
-            if (reading == null && managedId == null && state.connected && state.pendingServer == null &&
+            updates.resumed()
+            if (!showUpdates && reading == null && managedId == null && state.connected && state.pendingServer == null &&
                 !state.busy && !state.syncing) dispatch(Event.Sync)
         }
         val surface = if (reading == null) colors.background else colors.paper
@@ -54,12 +57,16 @@ fun ReaderScreen(
                     if (reading != null) {
                         Command(if (state.panel) "收起" else "书架") { dispatch(Event.Back) }
                     }
-                    Label(
-                        reading?.book?.title ?: "我的书架",
-                        Modifier.weight(1f).padding(horizontal = 4.dp),
-                        size = if (reading == null) 24 else 18, strong = true
-                    )
+                    BoxWithConstraints(Modifier.weight(1f).padding(horizontal = 4.dp)) {
+                        val compact = !spatial && maxWidth < 96.dp
+                        Label(reading?.book?.title ?: if (compact) "书架" else "我的书架",
+                            size = if (reading == null && !compact) 24 else 18, strong = true)
+                    }
                     if (reading == null) {
+                        Command("更新", updates.candidate != null, state.pendingServer == null) {
+                            showUpdates = true
+                            updates.open()
+                        }
                         Command(if (state.syncing) "同步中" else "同步", enabled = !state.busy && !state.syncing) {
                             if (state.connected) dispatch(Event.Sync) else DocumentPicker.start(context, true)
                         }
@@ -112,6 +119,9 @@ fun ReaderScreen(
                         }
                     }
                 }
+            }
+            if (showUpdates && reading == null && state.pendingServer == null) {
+                UpdateDialog(updates, !state.busy && !state.syncing) { showUpdates = false }
             }
             managedId?.let { id ->
                 val book = state.books.firstOrNull { it.id == id && !it.trashed }

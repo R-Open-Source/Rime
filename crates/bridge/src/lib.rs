@@ -5,6 +5,11 @@ use std::path::PathBuf;
 
 uniffi::setup_scaffolding!();
 
+// Only direct Android and PICO builds export the GitHub update API.
+// Host-generated Swift bindings and the iOS library must agree.
+#[cfg(all(feature = "android-updates", not(target_os = "ios")))]
+mod updates;
+
 #[derive(Debug, thiserror::Error, uniffi::Error)]
 pub enum ReaderError {
     #[error("{detail}")]
