@@ -52,7 +52,12 @@ struct Bookshelf: View {
             }
         }
     }
+    private enum ShelfChange {
+        case rename(Book, String)
+        case remove(Book)
+    }
     @State private var sheet: BookSheet?
+    @State private var confirmedChange: ShelfChange?
     @Environment(\.scenePhase) private var scenePhase
     #if os(iOS)
     @Environment(\.horizontalSizeClass) private var widthClass
@@ -101,20 +106,31 @@ struct Bookshelf: View {
         #if !RIME_OFFLINE
         .onChange(of: scenePhase) { _, phase in
             if phase == .active, store.connected, !store.busy, !store.syncing,
-               !store.accountSheet, sheet == nil {
+               !store.accountSheet, sheet == nil, confirmedChange == nil {
                 store.sync()
             }
         }
         #endif
         // Use one presentation host for menu actions. A second modal alert
         // can otherwise contend with dismissal of the context menu on iPhone.
-        .sheet(item: $sheet) { item in
+        .sheet(item: $sheet, onDismiss: applyConfirmedChange) { item in
             switch item {
             case .rename(let book):
-                RenameBook(book: book) { store.rename(book, to: $0) }
+                RenameBook(book: book) { confirmedChange = .rename(book, $0) }
             case .remove(let book):
-                ConfirmRemoval(book: book) { store.setTrashed(book, true) }
+                ConfirmRemoval(book: book) { confirmedChange = .remove(book) }
             }
+        }
+    }
+
+    // Keep the source cell and its menu alive until the sheet is gone.
+    // A swipe or Cancel dismisses the sheet without queuing a change.
+    private func applyConfirmedChange() {
+        guard let change = confirmedChange else { return }
+        confirmedChange = nil
+        switch change {
+        case .rename(let book, let title): store.rename(book, to: title)
+        case .remove(let book): store.setTrashed(book, true)
         }
     }
 

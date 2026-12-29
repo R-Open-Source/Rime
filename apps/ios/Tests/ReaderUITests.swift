@@ -80,7 +80,7 @@ final class ReaderUITests: XCTestCase {
         let renamed = app.buttons.matching(NSPredicate(
             format: "identifier == %@ AND label CONTAINS[c] %@", bookID, "Ferry"
         )).firstMatch
-        XCTAssertTrue(renamed.waitForExistence(timeout: 8))
+        waitForTapTarget(renamed, name: "改名后的书")
         func showRemoval() {
             let menu = control(more, in: app)
             waitForTapTarget(menu, name: more)
@@ -95,13 +95,13 @@ final class ReaderUITests: XCTestCase {
         XCTAssertFalse(app.buttons["undo-trash"].exists)
         showRemoval()
         app.buttons["confirm-trash"].tap()
-        XCTAssertTrue(app.buttons["undo-trash"].waitForExistence(timeout: 8))
+        waitForTapTarget(app.buttons["undo-trash"], name: "撤销删除")
+        XCTAssertFalse(renamed.exists)
         let trash = app.buttons["filter-trash"]
-        XCTAssertTrue(trash.waitForExistence(timeout: 8))
-        XCTAssertTrue(trash.isHittable, "The recently deleted filter must accept a real tap")
+        waitForTapTarget(trash, name: "最近删除")
         trash.tap()
         tap("restore-book", in: app)
-        XCTAssertTrue(renamed.waitForExistence(timeout: 8))
+        waitForTapTarget(renamed, name: "已恢复的书")
         app.terminate()
         app.launchEnvironment.removeValue(forKey: "RIME_UI_DOCUMENTS")
         app.launch()
