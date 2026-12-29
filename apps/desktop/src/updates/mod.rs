@@ -98,7 +98,7 @@ pub(super) struct Updater {
     pub prefs: Preferences,
     pub shown: bool,
     pub banner: bool,
-    startup_pending: bool,
+    startup_window: Option<WindowHandle<Reader>>,
     pub phase: Phase,
     pub candidate: Option<Update>,
     pub error: String,
@@ -188,17 +188,14 @@ impl Reader {
                 .upgrade()
                 .is_some_and(|r| r.read(app).updates.installing())
         });
-        self.updates.startup_pending = install::restarting();
+        if install::restarting() {
+            self.updates.startup_window = w.window_handle().downcast();
+        }
         if cfg!(rime_sparkle) || cfg!(debug_assertions) {
             return;
         }
-        if self.updates.prefs.pending.as_deref() == Some(CURRENT) {
-            self.updates.prefs.pending = None;
-            self.updates.prefs.checked = 0;
-            self.updates.save(&self.root);
-            let root = self.root.clone();
-            cx.background_spawn(async move { tidy(&root, None) })
-                .detach();
+        if self.updates.startup_window.is_none() {
+            self.clear_installed_package(cx);
         }
         // One low-frequency timer while the reader is open. No background service.
         cx.spawn(async move |this, cx| {
@@ -206,7 +203,10 @@ impl Reader {
             loop {
                 if this
                     .update(cx, |s, cx| {
-                        if s.updates.prefs.due(now()) && !s.updates.working() {
+                        if s.updates.startup_window.is_none()
+                            && s.updates.prefs.due(now())
+                            && !s.updates.working()
+                        {
                             s.check_update(false, cx);
                         }
                     })
@@ -222,26 +222,47 @@ impl Reader {
         .detach();
     }
 
-    pub(super) fn finish_upgrade(&mut self, w: &mut Window, cx: &mut Context<Self>) {
-        if !self.updates.startup_pending || self.busy || !self.notice.is_empty() {
+    fn clear_installed_package(&mut self, cx: &mut Context<Self>) {
+        if self.updates.prefs.pending.as_deref() == Some(CURRENT) {
+            self.updates.prefs.pending = None;
+            self.updates.prefs.checked = 0;
+            self.updates.save(&self.root);
+            let root = self.root.clone();
+            cx.background_spawn(async move { tidy(&root, None) })
+                .detach();
+        }
+    }
+
+    // A hidden or covered window may get no display frames. Acknowledge in
+    // the app's event loop after the library job succeeds, even in background.
+    // Until then the original process must retain its validated archive.
+    pub(super) fn finish_upgrade(&mut self, cx: &mut Context<Self>) {
+        let Some(window) = self.updates.startup_window.take() else {
+            return;
+        };
+        if !self.notice.is_empty() {
             return;
         }
-        self.updates.startup_pending = false;
-        cx.on_next_frame(w, |s, w, cx| {
-            if let Ok(exe) = std::env::current_exe()
-                && install::startup(&exe).is_some()
-            {
-                if let Some(id) = install::resume_book()
-                    && s.books
-                        .iter()
-                        .any(|b| b.id == id && !b.trashed && !b.cloud_only)
-                {
-                    s.perform(Action::Open(id), w, cx);
-                } else {
-                    s.notice = format!("已更新到 {}", CURRENT.trim_start_matches('v'));
-                }
-                cx.notify();
-            }
+        App::defer(cx, move |app| {
+            window
+                .update(app, |s, w, cx| {
+                    if let Ok(exe) = std::env::current_exe()
+                        && install::startup(&exe).is_some()
+                    {
+                        s.clear_installed_package(cx);
+                        if let Some(id) = install::resume_book()
+                            && s.books
+                                .iter()
+                                .any(|b| b.id == id && !b.trashed && !b.cloud_only)
+                        {
+                            s.perform(Action::Open(id), w, cx);
+                        } else {
+                            s.notice = format!("已更新到 {}", CURRENT.trim_start_matches('v'));
+                        }
+                        cx.notify();
+                    }
+                })
+                .ok();
         });
     }
 

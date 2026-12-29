@@ -39,6 +39,9 @@ fn main() {
 fn reader_services() {
     use std::{env, path::PathBuf, process::Command};
     println!("cargo:rerun-if-changed=macos/Selection.swift");
+    println!("cargo:rerun-if-env-changed=MACOSX_DEPLOYMENT_TARGET");
+    println!("cargo:rerun-if-env-changed=DEVELOPER_DIR");
+    println!("cargo:rerun-if-env-changed=SDKROOT");
     let out = PathBuf::from(env::var_os("OUT_DIR").unwrap());
     let arch = match env::var("CARGO_CFG_TARGET_ARCH").unwrap().as_str() {
         "aarch64" => "arm64",
@@ -79,6 +82,9 @@ fn reader_services() {
         sdk.trim()
     );
     println!("cargo:rustc-link-search=native=/usr/lib/swift");
+    // Xcode 16's Intel SDK can link the Swift overlays as @rpath/libswift*.
+    // A link-time search path alone leaves dyld unable to start the reader.
+    println!("cargo:rustc-link-arg=-Wl,-rpath,/usr/lib/swift");
     let swiftc = Command::new("xcrun")
         .args(["--find", "swiftc"])
         .output()

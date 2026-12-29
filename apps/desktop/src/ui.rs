@@ -198,7 +198,6 @@ impl Render for Reader {
         if self.reading.is_none() {
             self.set_immersive(false, w);
         }
-        self.finish_upgrade(w, cx);
         self.advance_motion(w, cx);
         self.prepare_flow(w, cx);
         let content = if let Some(r) = self.reading.as_ref() {

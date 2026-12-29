@@ -253,6 +253,7 @@ impl Reader {
                 match result {
                     Ok(value) => {
                         done(s, value);
+                        s.finish_upgrade(cx);
                         if s.reading.is_none() || s.reading.as_ref().is_some_and(|r| r.book.dirty) {
                             s.schedule(cx);
                         }
@@ -618,6 +619,16 @@ fn library_root(legacy: PathBuf, current: PathBuf) -> PathBuf {
 }
 
 fn main() -> Result<()> {
+    // The packaged executable must pass through the system loader before
+    // publication. A version query never opens a window or a user library.
+    if std::env::args_os().len() == 2
+        && std::env::args_os()
+            .nth(1)
+            .is_some_and(|arg| arg == "--version")
+    {
+        println!("Rime {}", rime_core::updates::CURRENT);
+        return Ok(());
+    }
     #[cfg(feature = "visual-tests")]
     if std::env::args_os().nth(1).as_deref() == Some(std::ffi::OsStr::new("--check-appearance")) {
         return visual::run(std::env::args_os().nth(2).map(PathBuf::from));

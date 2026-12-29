@@ -288,6 +288,11 @@ pub(super) fn resume_book() -> Option<String> {
 
 fn relaunch(exe: &Path, dir: &Path, tag: &str, book: Option<&str>) -> Result<()> {
     let mut command = Command::new(exe);
+    #[cfg(unix)]
+    {
+        use std::os::unix::process::CommandExt;
+        command.process_group(0);
+    }
     command
         .env(STAGE, dir.file_name().unwrap())
         .env_remove(RESUME)
