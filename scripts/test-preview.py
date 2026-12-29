@@ -68,7 +68,25 @@ class PreviewTests(unittest.TestCase):
                     with patch("sys.platform", os_name), patch("platform.machine", return_value=machine):
                         writer["main"]()
             output = target / "preview"
+            with self.assertRaisesRegex(SystemExit, "Incomplete"):
+                preview["validate_archives"](output, TAG)
+            for name in preview["INSTALLERS"].values():
+                body = bytearray(1024)
+                if name.endswith(".dmg"):
+                    body[-512:-508] = b"koly"
+                else:
+                    body[:2] = b"MZ"
+                    body[60] = 64
+                    body[64:68] = b"PE\0\0"
+                (output / name).write_bytes(body)
             preview["validate_archives"](output, TAG)
+            for name in preview["INSTALLERS"].values():
+                package = output / name
+                good = package.read_bytes()
+                package.write_bytes(bytes(1024))
+                with self.assertRaises(SystemExit):
+                    preview["validate_archives"](output, TAG)
+                package.write_bytes(good)
             with self.assertRaisesRegex(SystemExit, "Wrong update tag"):
                 preview["validate_archives"](output, TAG[:-1] + "2")
             file = output / "Rime-macos-aarch64.zip"
@@ -131,10 +149,14 @@ class PreviewTests(unittest.TestCase):
              patch("subprocess.check_output", return_value="abc\n"), \
              patch("subprocess.run", side_effect=upload), \
              patch.dict(code, validate_archives=lambda p, t: None, api=api):
-            for name in preview["ARCHIVES"]:
+            for name in preview["PACKAGES"]:
                 (Path(tmp) / name).write_bytes(b"fixture")
             preview["publish"](Path(tmp))
-            self.assertEqual(len(draft["assets"]), 11)
+            self.assertEqual({item["name"] for item in draft["assets"]}, preview["PACKAGES"] | {"SHA256SUMS"})
+            hashes = (Path(tmp) / "SHA256SUMS").read_text()
+            for name in preview["INSTALLERS"].values():
+                self.assertIn("  " + name + "\n", hashes)
+                self.assertIn(f"/releases/download/{TAG}/{name}", preview["release_notes"]("test/rime", TAG, False))
 
     def test_dont_publish_over_an_existing_release_or_incomplete_mobile_pair(self):
         globals_ = preview["publish"].__globals__

@@ -11,6 +11,8 @@ import sys
 import tomllib
 import zipfile
 
+from installers import INSTALLERS
+
 
 ROOT = Path(__file__).resolve().parents[1]
 VERSION = tomllib.loads((ROOT / "Cargo.toml").read_text())["workspace"]["package"]["version"]
@@ -28,6 +30,7 @@ APKS = {
 # Public certificate fingerprint of the existing Preview builds.
 PREVIEW_CERT = "ffa573bb76b5d290e917385e8d0e06f342371598fea3883f8d6600fd0651a92b"
 ARCHIVES = {f"{app}-{t}.zip" for t in TARGETS for app in ("Rime", "rime-server")}
+PACKAGES = ARCHIVES | set(INSTALLERS.values())
 SUMS = "SHA256SUMS"
 
 
@@ -61,7 +64,19 @@ def checksum(file):
 
 
 def validate_archives(directory, tag):
-    require({f.name for f in directory.iterdir()} == ARCHIVES, "Expected exactly five desktop and five server archives")
+    require({f.name for f in directory.iterdir()} == PACKAGES, "Incomplete or unexpected desktop packages")
+    for name in INSTALLERS.values():
+        file = directory / name
+        require(file.is_file() and not file.is_symlink() and file.stat().st_size > 512, f"Invalid installer {name}")
+        with file.open("rb") as stream:
+            if name.endswith(".dmg"):
+                stream.seek(-512, 2)
+                require(stream.read(4) == b"koly", f"Missing UDIF trailer in {name}")
+            else:
+                require(stream.read(2) == b"MZ", f"Invalid Setup header in {name}")
+                stream.seek(60)
+                stream.seek(int.from_bytes(stream.read(4), "little"))
+                require(stream.read(4) == b"PE\0\0", f"Invalid Setup program in {name}")
     for name in sorted(ARCHIVES):
         file = directory / name
         require(file.is_file() and not file.is_symlink(), f"Invalid archive {name}")
@@ -121,8 +136,13 @@ def release_notes(repo, tag, mobile):
     def link(name):
         return f"[{name}]({base}/releases/download/{tag}/{name})"
 
-    lines = [intro, "", "## 下载", "", "本地阅读只需安装阅读器。跨设备同步时，再为自己的服务器选择对应的服务端。",
-             "", "| 系统 | 阅读器 | 自托管服务端 |", "| --- | --- | --- |"]
+    lines = ["## 安装阅读器", ""]
+    for platform, name in INSTALLERS.items():
+        lines.append(f"- **{TARGETS[platform]}**　{link(name)}")
+    lines += ["", "Mac 打开 DMG 后将 Rime 拖到「应用程序」。Windows 运行 Setup 安装到当前用户目录。",
+              "已安装同版本的用户无需重装。应用内更新仍使用 ZIP。", "", intro, "",
+              "## 其他下载", "", "本地阅读只需阅读器。跨设备同步时，再为自己的服务器选择对应的服务端。",
+              "", "| 系统 | 阅读器与便携包 | 自托管服务端 |", "| --- | --- | --- |"]
     for platform, title in TARGETS.items():
         lines.append(f"| {title} | {link(f'Rime-{platform}.zip')} | {link(f'rime-server-{platform}.zip')} |")
     if mobile:
@@ -168,13 +188,13 @@ def publish(directory):
     mobile = set(assets) & APKS.keys()
     if mobile or os.getenv("REQUIRE_MOBILE") == "true":
         require(mobile == APKS.keys(), "Both signed Preview APKs must be staged together")
-    require(assets.keys() <= ARCHIVES | mobile | {SUMS}, "Unexpected draft attachments")
+    require(assets.keys() <= PACKAGES | mobile | {SUMS}, "Unexpected draft attachments")
     for name in sorted(mobile):
         with (directory / name).open("xb") as output:
             subprocess.run(["gh", "api", "-H", "Accept: application/octet-stream",
                             f"{path}/assets/{assets[name]['id']}"], stdout=output, check=True)
         validate_apk(directory / name, tag)
-    hashes = {name: checksum(directory / name) for name in sorted(ARCHIVES | mobile)}
+    hashes = {name: checksum(directory / name) for name in sorted(PACKAGES | mobile)}
     (directory / SUMS).write_text("".join(f"{value}  {name}\n" for name, value in hashes.items()))
     hashes[SUMS] = checksum(directory / SUMS)
 

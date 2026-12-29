@@ -4,9 +4,9 @@
 
 ## GitHub 直装预览版
 
-**首次升级**　0.1.4 及以前的版本还没有内置安装器。请从 [Rime Releases](https://github.com/R-Open-Source/Rime/releases) 手动安装一次 0.1.5 或更新版本。用同一应用标识覆盖安装，保留数据目录。桌面程序先解压到可写目录再运行。无需升级同步服务器，也无需 GitHub 账号。
+**首次升级**　0.1.4 及以前的版本还没有内置安装器。请从 [Rime Releases](https://github.com/R-Open-Source/Rime/releases) 手动安装一次 0.1.5 或更新版本。用同一应用标识覆盖安装，保留数据目录。Mac 打开 DMG，将 Rime 拖入「应用程序」。Windows 运行 Setup，默认安装到当前用户的可写目录。ZIP 用户先解压再运行。无需升级同步服务器，也无需 GitHub 账号。
 
-**Intel Mac**　0.1.5 Preview 1 的 Intel 阅读器缺少 Swift 运行库搜索路径，可能在窗口出现前退出。请手动下载 Preview 2 或更新版本的 Rime-macos-x86_64.zip，解压后替换应用，保留原书库。
+**Intel Mac**　0.1.5 Preview 1 的 Intel 阅读器缺少 Swift 运行库搜索路径，可能在窗口出现前退出。请手动下载 Preview 2 或更新版本的 Rime-macos-x86_64.dmg，打开后拖拽替换应用，保留原书库。
 
 ### 电脑
 
@@ -20,7 +20,7 @@
 - **每天自动检查** 默认开启。应用启动约 4 秒后判断是否已到检查时间，长期打开时也会检查。上次检查失败后至少等一小时再自动重试。关闭后仍可手动检查。
 - **后台自动下载** 默认关闭。开启后可自动获取适配本机的包，安装始终需要点「重启更新」。关闭应用不会触发安装。
 - **接收 Preview 预发布版** 在 Preview 默认开启。关闭后只提示更高的正式版，不会自动降级。版本按数字排序，同一版本的正式版高于 Preview。
-- Windows x64 和 Linux x64 / ARM64 替换便携版的主程序，保留周边文件。Mac 分 Apple 芯片和 Intel 两种包，整体替换应用。自行编译的调试版不会自动检查或替换程序。
+- Windows x64 和 Linux x64 / ARM64 只替换主程序，保留周边文件。Mac 分 Apple 芯片和 Intel 两种包，整体替换应用。自行编译的调试版不会自动检查或替换程序。
 
 ### Android 与 PICO Space Pro
 
