@@ -40,7 +40,7 @@ final class ReaderUITests: XCTestCase {
         }
         app.launchEnvironment["RIME_UI_DOCUMENTS"] = String(decoding: try JSONEncoder().encode(docs), as: UTF8.self)
         app.launch()
-        tap("resume", in: app)
+        openFromShelf(title: "末班渡船", in: app)
         tap("contents", in: app)
         tap("chapter-1", in: app)
         XCTAssertTrue(app.staticTexts["第二章  钥匙"].waitForExistence(timeout: 8))
@@ -71,7 +71,7 @@ final class ReaderUITests: XCTestCase {
         // The confirmation is a button on both devices. Avoid scanning
         // every descendant of the shelf while the alert is transitioning.
         let confirm = app.buttons.matching(NSPredicate(format: "label == %@", "移至最近删除")).firstMatch
-        XCTAssertTrue(confirm.waitForExistence(timeout: 20))
+        waitForTapTarget(confirm, name: "移至最近删除")
         confirm.tap()
         XCTAssertTrue(app.buttons["undo-trash"].waitForExistence(timeout: 8))
         let trash = app.buttons["filter-trash"]
@@ -83,9 +83,33 @@ final class ReaderUITests: XCTestCase {
         app.terminate()
         app.launchEnvironment.removeValue(forKey: "RIME_UI_DOCUMENTS")
         app.launch()
-        tap("resume", in: app)
+        openFromShelf(title: "Ferry", in: app)
         XCTAssertTrue(app.staticTexts["第二章  钥匙"].waitForExistence(timeout: 8))
         XCTAssertTrue(app.buttons["unmark"].waitForExistence(timeout: 8))
+    }
+
+    private func waitForTapTarget(_ element: XCUIElement, name: String) {
+        // The accessibility tree can contain the button before the new window
+        // or menu transition has finished. Wait for a real hit target.
+        let ready = XCTNSPredicateExpectation(predicate: NSPredicate { value, _ in
+            guard let button = value as? XCUIElement else { return false }
+            return button.exists && button.isEnabled && button.isHittable
+        }, object: element)
+        XCTAssertEqual(XCTWaiter.wait(for: [ready], timeout: 25), .completed,
+                       "Control did not become tappable: \(name)")
+    }
+
+    private func openFromShelf(title: String, in app: XCUIApplication) {
+        let book = app.buttons.matching(NSPredicate(
+            format: "identifier == %@ AND label CONTAINS[c] %@", "resume", title
+        )).firstMatch
+        waitForTapTarget(book, name: title)
+        // Tap the visible reading action, away from the illustration and the
+        // management menu. The target scales with both phone and tablet cards.
+        book.coordinate(withNormalizedOffset: CGVector(dx: 0.09, dy: 0.73)).tap()
+        XCTAssertTrue(app.buttons["shelf"].waitForExistence(timeout: 20),
+                      "The reader did not open after selecting \(title)")
+        waitForTapTarget(app.buttons["contents"], name: "目录")
     }
 
     // SwiftUI menus can use different element types on iPhone and iPad.
