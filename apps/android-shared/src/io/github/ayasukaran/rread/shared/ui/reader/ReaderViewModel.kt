@@ -76,7 +76,7 @@ class ReaderViewModel(private val repo: ReaderRepository, app: Context) : ViewMo
         work({ repo.setTrashed(book, trash); repo.list() }) { books ->
             val status = when {
                 trash -> "已移至最近删除"
-                book.cloudOnly -> "请在已连接的 Online 版恢复原书"
+                book.cloudOnly -> "已请求恢复，开启同步后下载原书"
                 else -> "已恢复到书架"
             }
             mutable.update {

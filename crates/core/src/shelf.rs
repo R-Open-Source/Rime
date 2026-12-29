@@ -1,9 +1,9 @@
 //! Display names and recoverable shelf membership are independent of the
 //! immutable file, its imported name, its reading position, and its bookmarks.
 use super::*;
-use rime_protocol::{Meta, valid_title};
+use rime_protocol::valid_title;
 #[cfg(feature = "online")]
-use rime_protocol::{ShelfEdit, ShelfState};
+use rime_protocol::{Meta, ShelfEdit, ShelfState};
 
 #[cfg(feature = "online")]
 fn field(edit: &ShelfEdit) -> &'static str {
@@ -33,32 +33,37 @@ impl Library {
                 books.push(book);
             }
         }
-        let mut q = self.db.prepare(
-            "SELECT remote_meta,title,changed FROM shelf WHERE remote_meta IS NOT NULL
+        // A shared data folder can contain cloud-only trash after switching
+        // editions. Offline cannot fetch it. Keep it intact for Online.
+        #[cfg(feature = "online")]
+        {
+            let mut q = self.db.prepare(
+                "SELECT remote_meta,title,changed FROM shelf WHERE remote_meta IS NOT NULL
              AND NOT EXISTS(SELECT 1 FROM books WHERE id=shelf.book) ORDER BY changed DESC",
-        )?;
-        let mut rows = q.query([])?;
-        while let Some(row) = rows.next()? {
-            let meta: Meta = serde_json::from_str(&row.get::<_, String>(0)?)?;
-            removed.push((
-                row.get(2)?,
-                Book {
-                    id: meta.id,
-                    title: row.get::<_, Option<String>>(1)?.unwrap_or(meta.title),
-                    format: meta.format,
-                    parts: meta.parts,
-                    bytes: meta.bytes,
-                    trashed: true,
-                    cloud_only: true,
-                    position: Location::default(),
-                    progress: 0.,
-                    section: String::new(),
-                    revision: 0,
-                    dirty: false,
-                    mark_count: 0,
-                    conflict: None,
-                },
-            ));
+            )?;
+            let mut rows = q.query([])?;
+            while let Some(row) = rows.next()? {
+                let meta: Meta = serde_json::from_str(&row.get::<_, String>(0)?)?;
+                removed.push((
+                    row.get(2)?,
+                    Book {
+                        id: meta.id,
+                        title: row.get::<_, Option<String>>(1)?.unwrap_or(meta.title),
+                        format: meta.format,
+                        parts: meta.parts,
+                        bytes: meta.bytes,
+                        trashed: true,
+                        cloud_only: true,
+                        position: Location::default(),
+                        progress: 0.,
+                        section: String::new(),
+                        revision: 0,
+                        dirty: false,
+                        mark_count: 0,
+                        conflict: None,
+                    },
+                ));
+            }
         }
         removed.sort_by(|a, b| b.0.total_cmp(&a.0));
         books.extend(removed.into_iter().map(|(_, book)| book));
@@ -89,8 +94,8 @@ impl Library {
         let tx = self.db.unchecked_transaction()?;
         let available: bool = tx.query_row(
             "SELECT EXISTS(SELECT 1 FROM books WHERE id=?1)
-             OR EXISTS(SELECT 1 FROM shelf WHERE book=?1 AND remote_meta IS NOT NULL)",
-            [id],
+             OR (?2 AND EXISTS(SELECT 1 FROM shelf WHERE book=?1 AND remote_meta IS NOT NULL))",
+            params![id, cfg!(feature = "online")],
             |r| r.get(0),
         )?;
         ensure!(available, "未找到书籍");
@@ -216,6 +221,40 @@ impl Library {
             )?;
         }
         tx.commit()?;
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn switching_editions_retains_remote_trash_without_offering_offline_downloads() -> Result<()> {
+        let temp = tempfile::tempdir()?;
+        let lib = Library::open(temp.path())?;
+        let id = rime_protocol::digest(b"local test");
+        let remote =
+            serde_json::json!({"id":id,"format":"txt","title":"test","bytes":10,"parts":1});
+        lib.db.execute(
+            "INSERT INTO shelf(book,trashed,remote_meta) VALUES(?,1,?)",
+            params![id, serde_json::to_string(&remote)?],
+        )?;
+        let entries = lib.inventory()?;
+        if cfg!(feature = "online") {
+            assert_eq!(entries.len(), 1);
+            assert!(entries[0].cloud_only && entries[0].trashed);
+        } else {
+            assert!(entries.is_empty());
+            assert!(lib.set_trashed(&id, false).is_err());
+        }
+        assert_eq!(
+            lib.db.query_row(
+                "SELECT count(*) FROM shelf WHERE book=? AND trashed AND remote_meta IS NOT NULL",
+                [id],
+                |r| r.get::<_, u32>(0)
+            )?,
+            1
+        );
         Ok(())
     }
 }
