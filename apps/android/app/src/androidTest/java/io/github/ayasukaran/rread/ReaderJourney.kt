@@ -3,6 +3,7 @@ package io.github.ayasukaran.rread
 import android.graphics.Bitmap
 import android.net.Uri
 import androidx.lifecycle.ViewModelProvider
+import io.github.ayasukaran.rread.shared.domain.model.Layout
 import io.github.ayasukaran.rread.shared.ui.reader.Event
 import io.github.ayasukaran.rread.shared.ui.reader.ReaderViewModel
 import androidx.compose.ui.graphics.asAndroidBitmap
@@ -24,8 +25,9 @@ class ReaderJourney {
         }
     }
     private fun tap(text: String) {
-        waitFor(text)
-        compose.onAllNodesWithText(text, substring = true).onFirst().performClick()
+        val target = hasText(text, substring = true) and isEnabled() and hasClickAction()
+        compose.waitUntil(10000) { compose.onAllNodes(target).fetchSemanticsNodes().isNotEmpty() }
+        compose.onAllNodes(target).onFirst().performClick()
     }
     private fun exact(text: String) {
         compose.waitUntil(10000) { compose.onAllNodesWithText(text).fetchSemanticsNodes().isNotEmpty() }
@@ -101,6 +103,28 @@ class ReaderJourney {
         compose.activityRule.scenario.recreate()
         openBook()
         waitFor("靠岸")
+        waitFor("已标")
+        // Dispatch on one UI turn so that both actions are guaranteed to occur
+        // before the IO result, even on a very fast emulator.
+        val model = compose.runOnIdle { ViewModelProvider(compose.activity)[ReaderViewModel::class.java] }
+        compose.waitUntil(10000) { !model.state.value.busy }
+        val chapter = compose.runOnIdle {
+            val reading = requireNotNull(model.state.value.reading)
+            model.dispatch(Event.Jump(requireNotNull(reading.page.previous)))
+            assertTrue(model.state.value.busy)
+            model.dispatch(Event.Panel)
+            reading.page.at
+        }
+        compose.waitUntil(10000) { !model.state.value.busy }
+        assertTrue("A completed page turn hid the outline", model.state.value.panel)
+        waitFor("靠岸")
+        compose.runOnIdle {
+            model.dispatch(Event.Resize(Layout(17u, 8u)))
+            assertTrue(model.state.value.busy)
+            model.dispatch(Event.Jump(chapter))
+        }
+        compose.waitUntil(10000) { !model.state.value.busy && model.state.value.reading?.page?.at == chapter }
+        assertFalse(model.state.value.panel)
         waitFor("已标")
         tap("书架")
         waitForBook()
