@@ -11,11 +11,11 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import io.github.ayasukaran.rread.shared.DocumentPicker
 import io.github.ayasukaran.rread.shared.domain.model.Book
@@ -42,7 +42,6 @@ internal fun Shelf(
     }
     val books = state.shelf
     val trash = state.filter == Filter.Trash
-    val recent = if (trash) null else books.firstOrNull { it.started } ?: books.firstOrNull()
     if (state.books.isEmpty() && !state.busy) {
         EmptyShelf(pictures) { DocumentPicker.start(context) }
         return
@@ -54,32 +53,6 @@ internal fun Shelf(
         horizontalArrangement = Arrangement.spacedBy(if (spatial) 22.dp else 14.dp)
     ) {
         if (state.books.isNotEmpty()) {
-            if (recent != null) item(span = { GridItemSpan(maxLineSpan) }) {
-                val design = design(recent.title)
-                val base = covers[design]
-                Box(
-                    Modifier.fillMaxWidth().height(if (spatial) 192.dp else 166.dp)
-                        .clip(RoundedCornerShape(18.dp)).background(base)
-                        .bookTarget({ dispatch(Event.Open(recent)) }, { manage(recent) })
-                ) {
-                    pictures.getOrNull(design)?.let {
-                        Image(it.asImageBitmap(), contentDescription = null,
-                            modifier = Modifier.fillMaxHeight().fillMaxWidth(.64f).align(Alignment.CenterEnd),
-                            contentScale = ContentScale.Crop, alignment = androidx.compose.ui.BiasAlignment(0f, .24f))
-                    }
-                    Box(Modifier.matchParentSize().background(Brush.horizontalGradient(
-                        .38f to base, .9f to base.copy(alpha = 0f)
-                    )))
-                    Column(Modifier.align(Alignment.CenterStart).fillMaxWidth(.77f).padding(start = 22.dp)) {
-                        Label(if (recent.started) "上次阅读" else "最近添加", size = 13, color = Color.White)
-                        Label(recent.title, Modifier.padding(top = 6.dp), 25, Color.White, strong = true)
-                        Label(recent.status, size = 14, color = Color.White)
-                        Label(if (recent.started) "继续阅读  →" else "开始阅读  →",
-                            Modifier.padding(top = 14.dp), 15, Color.White, strong = true)
-                    }
-                    More(recent, true, Modifier.align(Alignment.TopEnd).padding(6.dp), manage)
-                }
-            }
             item(span = { GridItemSpan(maxLineSpan) }) {
                 Row(
                     Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
@@ -183,7 +156,7 @@ private fun Jacket(
 ) {
     val shape = RoundedCornerShape(3.dp, 9.dp, 9.dp, 3.dp)
     val title = book.title
-    Column(Modifier.bookTarget(onClick) { manage(book) }) {
+    Column(Modifier.testTag("book-${book.id}").bookTarget(onClick) { manage(book) }) {
         Box(Modifier.fillMaxWidth().aspectRatio(.69f).shadow(5.dp, shape).clip(shape).background(covers[index])) {
             (artwork ?: stock)?.let {
                 Image(it.asImageBitmap(), null, Modifier.matchParentSize(), contentScale = ContentScale.Crop)
@@ -196,7 +169,7 @@ private fun Jacket(
                 Label(title, size = 15, strong = true)
                 Label(info, size = 13, color = LocalPalette.current.secondary)
             }
-            More(book, false, Modifier.align(Alignment.CenterEnd).offset(x = 6.dp), manage)
+            More(book, Modifier.align(Alignment.CenterEnd).offset(x = 6.dp), manage)
         }
     }
 }

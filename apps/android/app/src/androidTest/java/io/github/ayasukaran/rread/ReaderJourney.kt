@@ -65,12 +65,27 @@ class ReaderJourney {
                 ViewModelProvider(compose.activity)[ReaderViewModel::class.java]
                     .dispatch(Event.Selected(Uri.fromFile(input)))
             }
-            waitFor("开始阅读")
+            waitFor("末班渡船")
         } finally {
             input.delete()
         }
+        val id = compose.runOnIdle {
+            ViewModelProvider(compose.activity)[ReaderViewModel::class.java].state.value.books.single().id
+        }
+        fun waitForBook() {
+            compose.waitUntil(10000) {
+                compose.onAllNodesWithTag("book-$id").fetchSemanticsNodes().size == 1
+            }
+            compose.onNodeWithText("上次阅读", substring = true).assertDoesNotExist()
+            compose.onNodeWithText("最近添加", substring = true).assertDoesNotExist()
+        }
+        fun openBook() {
+            waitForBook()
+            compose.onNodeWithTag("book-$id").performClick()
+        }
+        waitForBook()
         capture("shelf")
-        tap("开始阅读")
+        openBook()
         waitFor("失物")
         tap("下一页")
         tap("目录")
@@ -82,14 +97,14 @@ class ReaderJourney {
         waitFor("日间")
         capture("reading")
         tap("书架")
-        waitFor("继续阅读")
+        waitForBook()
         compose.activityRule.scenario.recreate()
-        tap("继续阅读")
+        openBook()
         waitFor("靠岸")
         waitFor("已标")
         tap("书架")
-        waitFor("继续阅读")
-        compose.onNodeWithTag("resume-more").performClick()
+        waitForBook()
+        compose.onNodeWithTag("more-$id").performClick()
         waitFor("重命名")
         capture("actions", dialog = true)
         exact("重命名")
@@ -100,28 +115,25 @@ class ReaderJourney {
         capture("rename", dialog = true)
         exact("保存")
         waitFor("书名已更新")
-        compose.onNodeWithTag("resume-more").performClick()
+        compose.onNodeWithTag("more-$id").performClick()
         exact("重命名")
         tap("提取书名")
         exact("保存")
         waitFor("书名已更新")
         compose.onAllNodesWithText("晚班渡船").onFirst().assertExists()
-        compose.onNodeWithText("继续阅读", substring = true).performTouchInput { longClick() }
+        compose.onNodeWithTag("book-$id").performTouchInput { longClick() }
         exact("删除")
         exact("取消")
-        waitFor("继续阅读")
-        val id = compose.runOnIdle {
-            ViewModelProvider(compose.activity)[ReaderViewModel::class.java].state.value.books.single().id
-        }
+        waitForBook()
         compose.onNodeWithTag("more-$id").performClick()
         exact("删除")
         exact("移至最近删除")
         waitFor("已移至最近删除")
-        compose.onNodeWithTag("resume-more").assertDoesNotExist()
+        compose.onNodeWithTag("more-$id").assertDoesNotExist()
         capture("removed")
         exact("撤销")
         waitFor("已恢复到书架")
-        compose.onNodeWithTag("resume-more").performClick()
+        compose.onNodeWithTag("more-$id").performClick()
         exact("删除")
         exact("移至最近删除")
         waitFor("已移至最近删除")
@@ -132,7 +144,7 @@ class ReaderJourney {
         exact("恢复")
         waitFor("已恢复到书架")
         compose.onAllNodesWithText("晚班渡船").onFirst().assertExists()
-        tap("继续阅读")
+        openBook()
         waitFor("靠岸")
         waitFor("已标")
     }
