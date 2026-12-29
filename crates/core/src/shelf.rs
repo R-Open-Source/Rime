@@ -156,7 +156,7 @@ impl Library {
         Ok(serde_json::from_str(&payload)?)
     }
 
-    /// A newer local edit may arrive during an HTTP request. Acknowledge only
+    /// A newer local edit may arrive during a Route request. Acknowledge only
     /// the exact value sent and keep any newer intent queued on its new base.
     #[cfg(feature = "online")]
     pub(crate) fn merge_shelf(

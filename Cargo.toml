@@ -10,8 +10,8 @@ authors = ["AyasukaRan"]
 repository = "https://github.com/R-Open-Source/Rime"
 
 [workspace.dependencies]
-reign-client = { git = "https://github.com/R-Open-Source/Reign.git", rev = "a757a33277bc4586e0801a2aaf792eff5ffc5530" }
-reign-service = { git = "https://github.com/R-Open-Source/Reign.git", rev = "a757a33277bc4586e0801a2aaf792eff5ffc5530" }
+reign-client = { git = "https://github.com/R-Open-Source/Reign.git", tag = "v0.4.0-pre.1" }
+reign-service = { git = "https://github.com/R-Open-Source/Reign.git", tag = "v0.4.0-pre.1" }
 tokio = { version = "1", features = ["macros", "rt", "time", "sync"] }
 anyhow = "1"
 serde = { version = "1", features = ["derive"] }

@@ -1,34 +1,41 @@
--- One private library per deployment. Write ordering is per library, never client time.
+-- A scoped cursor indexes the newest state of each book. The application
+-- never has a single global owner or a caller-provided namespace.
 CREATE TABLE library (
-    singleton boolean PRIMARY KEY DEFAULT true CHECK (singleton),
-    server_id text NOT NULL,
-    clock bigint NOT NULL DEFAULT 0
-);
+    singleton INTEGER PRIMARY KEY CHECK (singleton=1),
+    server TEXT NOT NULL
+) STRICT;
+
+CREATE TABLE clocks (
+    space TEXT PRIMARY KEY,
+    revision INTEGER NOT NULL CHECK (revision > 0)
+) STRICT, WITHOUT ROWID;
+
 CREATE TABLE books (
-    id text PRIMARY KEY,
-    meta jsonb NOT NULL,
-    ready boolean NOT NULL DEFAULT false,
-    cursor_id bigint NOT NULL DEFAULT 0,
-    revision bigint NOT NULL DEFAULT 0,
-    location jsonb NOT NULL DEFAULT '{"part":0,"offset":0}'
-);
-CREATE INDEX shelf_changes ON books(cursor_id);
-CREATE TABLE devices (
-    book text REFERENCES books(id),
-    device text NOT NULL,
-    seq bigint NOT NULL,
-    location jsonb NOT NULL,
-    PRIMARY KEY(book,device)
-);
-CREATE TABLE receipts(
-    operation text PRIMARY KEY,
-    book text REFERENCES books(id),
-    request jsonb NOT NULL,
-    response jsonb NOT NULL
-);
-CREATE TABLE marks (
-    book text REFERENCES books(id),
-    mark_id text NOT NULL,
-    body jsonb NOT NULL,
-    PRIMARY KEY(book,mark_id)
-);
+    space TEXT NOT NULL REFERENCES clocks(space),
+    book TEXT NOT NULL,
+    cursor INTEGER NOT NULL CHECK (cursor > 0),
+    payload BLOB NOT NULL,
+    received INTEGER NOT NULL DEFAULT 0 CHECK (received >= 0),
+    PRIMARY KEY(space, book),
+    UNIQUE(space, cursor)
+) STRICT, WITHOUT ROWID;
+
+CREATE TABLE records (
+    space TEXT NOT NULL,
+    book TEXT NOT NULL,
+    kind TEXT NOT NULL CHECK (kind IN ('marks','notes')),
+    id TEXT NOT NULL,
+    deleted INTEGER NOT NULL CHECK (deleted IN (0,1)),
+    payload BLOB NOT NULL,
+    PRIMARY KEY(space, book, kind, id),
+    FOREIGN KEY(space, book) REFERENCES books(space, book)
+) STRICT, WITHOUT ROWID;
+
+CREATE TABLE sequences (
+    space TEXT NOT NULL,
+    book TEXT NOT NULL,
+    device TEXT NOT NULL,
+    seq INTEGER NOT NULL CHECK (seq > 0),
+    PRIMARY KEY(space, book, device),
+    FOREIGN KEY(space, book) REFERENCES books(space, book)
+) STRICT, WITHOUT ROWID;

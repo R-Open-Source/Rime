@@ -1,87 +1,46 @@
-//! One transactional metadata store for the service. Every key is prefixed by a
-//! digest of trusted Reign context. Book data lives outside the metadata tree.
+//! Reign supplies the database and file handles. A namespace is always derived
+//! from trusted CallContext values, never from a client-provided identifier.
 use anyhow::{Result, ensure};
-use redb::{Database, ReadableDatabase, ReadableTable, Table, TableDefinition};
-use reign_service::route::{CancellationToken, Code};
-use rime_protocol::{reign::*, *};
-use serde::{Serialize, de::DeserializeOwned};
-use std::{
-    fs,
-    ops::Bound::Excluded,
-    path::{Path, PathBuf},
-    sync::Mutex,
+use reign_service::{
+    Bootstrap, FileStore, ServiceDb,
+    route::{CancellationToken, Code},
+    rusqlite::{Connection, OptionalExtension, Transaction, params},
 };
+use rime_protocol::{reign::*, *};
+use serde::{Deserialize, Serialize, de::DeserializeOwned};
+use tokio::sync::Mutex;
 use uuid::Uuid;
 
-const DATA: TableDefinition<&str, &[u8]> = TableDefinition::new("rime-v1");
-type Writer<'a> = Table<'a, &'static str, &'static [u8]>;
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Config {
+    pub read_only: bool,
+    pub max_book_mib: u64,
+}
 
 pub struct Store {
-    db: Database,
-    server: String,
-    pub(super) root: PathBuf,
-    // Unrelated uploads can proceed concurrently without an unbounded lock map.
+    pub(super) db: ServiceDb,
+    pub(super) files: FileStore,
+    pub(super) config: Config,
     pub(super) writers: [Mutex<Option<crate::files::Prefix>>; 64],
 }
 
-fn get<T: DeserializeOwned>(
-    table: &impl ReadableTable<&'static str, &'static [u8]>,
-    key: &str,
-) -> Result<Option<T>> {
-    Ok(table
-        .get(key)?
-        .map(|row| serde_json::from_slice(row.value()))
-        .transpose()?)
-}
-
-fn set(table: &mut Writer<'_>, key: &str, val: &impl Serialize) -> Result<()> {
-    table.insert(key, serde_json::to_vec(val)?.as_slice())?;
+pub(super) fn library(tx: &Transaction<'_>) -> Result<()> {
+    tx.execute_batch(include_str!("../migrations/0001_library.sql"))?;
+    tx.execute(
+        "INSERT INTO library VALUES(1,?)",
+        [Uuid::new_v4().to_string()],
+    )?;
     Ok(())
 }
 
-fn page<T: DeserializeOwned>(
-    table: &impl ReadableTable<&'static str, &'static [u8]>,
-    prefix: &str,
-    after: &str,
-) -> Result<Vec<T>> {
-    let start = format!("{prefix}{after}");
-    let end = format!("{prefix}~");
-    let mut page = Vec::new();
-    for row in table
-        .range((Excluded(start.as_str()), Excluded(end.as_str())))?
-        .take(PAGE_SIZE as usize)
-    {
-        page.push(serde_json::from_slice(row?.1.value())?);
-    }
-    Ok(page)
-}
-
-fn book_key(ns: &str, id: &str) -> String {
-    format!("{ns}/book/{id}")
-}
-
-fn book(
-    table: &impl ReadableTable<&'static str, &'static [u8]>,
-    ns: &str,
-    id: &str,
-) -> Result<Item> {
-    ensure!(valid_id(id), Code::InvalidArgument);
-    get(table, &book_key(ns, id))?.ok_or_else(|| Code::NotFound.into())
-}
-
-fn publish(table: &mut Writer<'_>, ns: &str, item: &mut Item) -> Result<()> {
-    let clock = format!("{ns}/clock");
-    let next = get::<i64>(table, &clock)?
-        .unwrap_or(0)
-        .checked_add(1)
-        .ok_or(Code::Internal)?;
-    set(table, &clock, &next)?;
-    if item.cursor > 0 {
-        table.remove(format!("{ns}/change/{:019}", item.cursor).as_str())?;
-    }
-    item.cursor = next;
-    set(table, &book_key(ns, &item.meta.id), item)?;
-    set(table, &format!("{ns}/change/{next:019}"), &item.meta.id)
+fn receipts(tx: &Transaction<'_>) -> Result<()> {
+    tx.execute_batch(include_str!("../migrations/0002_receipts.sql"))?;
+    tx.execute(
+        "UPDATE library SET snapshot=? WHERE singleton=1",
+        [Uuid::new_v4().to_string()],
+    )?;
+    Ok(())
 }
 
 pub(super) fn active(cancel: &CancellationToken) -> Result<()> {
@@ -93,268 +52,260 @@ fn parse<T: DeserializeOwned>(bytes: &[u8]) -> Result<T> {
     serde_json::from_slice(bytes).map_err(|_| Code::InvalidArgument.into())
 }
 
-fn reply(value: impl Serialize) -> Result<Vec<u8>> {
-    Ok(serde_json::to_vec(&value)?)
+pub(super) fn find(db: &Connection, space: &str, id: &str) -> Result<Option<(Item, u64)>> {
+    ensure!(valid_id(id), Code::InvalidArgument);
+    let row: Option<(Vec<u8>, i64)> = db
+        .query_row(
+            "SELECT payload,received FROM books WHERE space=? AND book=?",
+            params![space, id],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .optional()?;
+    row.map(|(data, n)| Ok((serde_json::from_slice(&data)?, u64::try_from(n)?)))
+        .transpose()
 }
 
-// Bound cleanup per write. The sequence fence survives expiry of a replay entry.
-fn prune(table: &mut Writer<'_>, ns: &str, now: u64) -> Result<()> {
-    let start = format!("{ns}/expire/");
-    let end = format!("{start}{now:020}");
-    let expired = table
-        .range(start.as_str()..end.as_str())?
-        .take(32)
-        .map(|row| -> Result<_> {
-            let (k, v) = row?;
-            Ok((
-                k.value().to_owned(),
-                serde_json::from_slice::<String>(v.value())?,
-            ))
-        })
-        .collect::<Result<Vec<_>>>()?;
-    for (key, id) in expired {
-        table.remove(key.as_str())?;
-        table.remove(format!("{ns}/request/{id}").as_str())?;
+pub(super) fn book(db: &Connection, ns: &str, id: &str) -> Result<Item> {
+    find(db, ns, id)?
+        .map(|v| v.0)
+        .ok_or_else(|| Code::NotFound.into())
+}
+
+pub(super) fn publish(db: &Connection, ns: &str, item: &mut Item) -> Result<()> {
+    item.cursor = db.query_row(
+        "INSERT INTO clocks(space,revision) VALUES(?,1)
+        ON CONFLICT(space) DO UPDATE SET revision=revision+1 RETURNING revision",
+        [ns],
+        |row| row.get(0),
+    )?;
+    db.execute(
+        "INSERT INTO books(space,book,cursor,payload) VALUES(?,?,?,?)
+        ON CONFLICT(space,book) DO UPDATE SET cursor=excluded.cursor,payload=excluded.payload",
+        params![ns, item.meta.id, item.cursor, serde_json::to_vec(item)?],
+    )?;
+    Ok(())
+}
+
+fn catalog(db: &Connection, ns: &str, after: i64) -> Result<Catalog> {
+    ensure!(after >= 0, Code::InvalidArgument);
+    let (server, snapshot) = db.query_row(
+        "SELECT server,snapshot FROM library WHERE singleton=1",
+        [],
+        |r| Ok((r.get(0)?, r.get(1)?)),
+    )?;
+    let mut q = db.prepare_cached(
+        "SELECT payload FROM books WHERE space=? AND cursor>? ORDER BY cursor LIMIT ?",
+    )?;
+    let mut rows = q.query(params![ns, after, PAGE_SIZE])?;
+    let mut items = Vec::new();
+    while let Some(row) = rows.next()? {
+        let mut item: Item = serde_json::from_slice(row.get_ref(0)?.as_blob()?)?;
+        item.ready &= !item.shelf.trashed;
+        items.push(item);
+    }
+    Ok(Catalog {
+        server,
+        snapshot,
+        shelf_edits: true,
+        annotations: true,
+        items,
+    })
+}
+
+fn progress(db: &Connection, ns: &str, edit: Change<Progress>) -> Result<Reply> {
+    let Change { book: id, value: p } = edit;
+    ensure!(
+        p.seq > 0
+            && p.base >= 0
+            && Uuid::parse_str(&p.op).is_ok()
+            && Uuid::parse_str(&p.device).is_ok(),
+        Code::InvalidArgument
+    );
+    let mut item = book(db, ns, &id)?;
+    ensure!(
+        p.position.part < item.meta.parts && p.position.offset <= 65536,
+        Code::InvalidArgument
+    );
+    db.execute("DELETE FROM receipts WHERE space=?1 AND operation IN
+        (SELECT operation FROM receipts WHERE space=?1 AND expires<unixepoch() ORDER BY expires LIMIT 32)",[ns])?;
+    let fingerprint = digest(&serde_json::to_vec(&(&id, &p))?);
+    let receipt: Option<(String, Vec<u8>)> = db
+        .query_row(
+            "SELECT fingerprint,response FROM receipts WHERE space=? AND operation=?",
+            params![ns, p.op],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .optional()?;
+    if let Some((old, result)) = receipt {
+        ensure!(old == fingerprint, Code::Conflict);
+        return Ok(serde_json::from_slice(&result)?);
+    }
+    let fresh = db.execute(
+        "INSERT INTO sequences VALUES(?,?,?,?) ON CONFLICT(space,book,device)
+        DO UPDATE SET seq=excluded.seq WHERE sequences.seq<excluded.seq",
+        params![ns, id, p.device, p.seq],
+    )? == 1;
+    let changed = p.position != item.head.position;
+    let conflict = changed && (!fresh || p.base != item.head.revision);
+    if !conflict && (changed || item.head.revision == 0) {
+        item.head.revision += 1;
+        item.head.position = p.position;
+        publish(db, ns, &mut item)?;
+    }
+    let result = Reply {
+        head: item.head,
+        conflict,
+    };
+    db.execute(
+        "INSERT INTO receipts VALUES(?,?,?,?,unixepoch()+86400)",
+        params![ns, p.op, fingerprint, serde_json::to_vec(&result)?],
+    )?;
+    Ok(result)
+}
+
+fn edit(db: &Connection, ns: &str, edit: Change<ShelfEdit>) -> Result<ShelfReply> {
+    ensure!(edit.value.valid(), Code::InvalidArgument);
+    let mut item = book(db, ns, &edit.book)?;
+    let shelf = &mut item.shelf;
+    let mut conflict = false;
+    let before = shelf.clone();
+    match edit.value {
+        ShelfEdit::Rename { base, title } if shelf.title.as_ref() != Some(&title) => {
+            conflict = base != shelf.title_version;
+            if !conflict {
+                shelf.title = Some(title);
+                shelf.title_version += 1;
+            }
+        }
+        ShelfEdit::Trash { base, trashed } if shelf.trashed != trashed => {
+            conflict = base != shelf.trash_version;
+            if !conflict {
+                shelf.trashed = trashed;
+                shelf.trash_version += 1;
+            }
+        }
+        _ => {}
+    }
+    if *shelf != before {
+        publish(db, ns, &mut item)?;
+    }
+    Ok(ShelfReply {
+        shelf: item.shelf,
+        conflict,
+    })
+}
+
+fn records<T: Record>(db: &Connection, ns: &str, query: Change<String>) -> Result<Vec<T>> {
+    ensure!(
+        query.value.is_empty() || Uuid::parse_str(&query.value).is_ok(),
+        Code::InvalidArgument
+    );
+    book(db, ns, &query.book)?;
+    let mut q=db.prepare_cached("SELECT payload FROM records WHERE space=? AND book=? AND kind=? AND id>? ORDER BY id LIMIT ?")?;
+    let mut rows = q.query(params![ns, query.book, T::KIND, query.value, PAGE_SIZE])?;
+    let mut result = Vec::new();
+    while let Some(row) = rows.next()? {
+        result.push(serde_json::from_slice(row.get_ref(0)?.as_blob()?)?);
+    }
+    Ok(result)
+}
+
+fn save<T: Record>(db: &Connection, ns: &str, change: Change<Vec<T>>) -> Result<()> {
+    ensure!(
+        (1..=PAGE_SIZE as usize).contains(&change.value.len()),
+        Code::InvalidArgument
+    );
+    let mut item = book(db, ns, &change.book)?;
+    let mut changed = false;
+    let mut write = db.prepare_cached(
+        "INSERT INTO records VALUES(?,?,?,?,?,?)
+        ON CONFLICT(space,book,kind,id) DO UPDATE SET deleted=1,payload=excluded.payload
+        WHERE records.deleted=0 AND excluded.deleted=1",
+    )?;
+    for record in change.value {
+        ensure!(
+            Uuid::parse_str(record.id()).is_ok() && record.check(&item.meta),
+            Code::InvalidArgument
+        );
+        changed |= write.execute(params![
+            ns,
+            change.book,
+            T::KIND,
+            record.id(),
+            record.deleted(),
+            serde_json::to_vec(&record)?
+        ])? > 0;
+    }
+    if changed {
+        publish(db, ns, &mut item)?;
     }
     Ok(())
 }
 
+fn metadata(db: &Connection, ns: &str, op: &str, data: &[u8]) -> Result<Vec<u8>> {
+    Ok(match op {
+        "catalog.list" => serde_json::to_vec(&catalog(db, ns, parse(data)?)?)?,
+        "progress.put" => serde_json::to_vec(&progress(db, ns, parse(data)?)?)?,
+        "shelf.edit" => serde_json::to_vec(&edit(db, ns, parse(data)?)?)?,
+        "marks.list" => serde_json::to_vec(&records::<Mark>(db, ns, parse(data)?)?)?,
+        "notes.list" => serde_json::to_vec(&records::<Annotation>(db, ns, parse(data)?)?)?,
+        "marks.put" => {
+            save::<Mark>(db, ns, parse(data)?)?;
+            b"null".to_vec()
+        }
+        "notes.put" => {
+            save::<Annotation>(db, ns, parse(data)?)?;
+            b"null".to_vec()
+        }
+        _ => return Err(Code::Forbidden.into()),
+    })
+}
+
 impl Store {
-    pub fn open(root: &Path) -> Result<Self> {
-        fs::create_dir_all(root.join("objects"))?;
-        let db = Database::builder()
-            .set_cache_size(8 << 20)
-            .create(root.join("library.redb"))?;
-        let tx = db.begin_write()?;
-        let server = {
-            let mut table = tx.open_table(DATA)?;
-            if let Some(server) = get::<String>(&table, "uuid")? {
-                Uuid::parse_str(&server)?;
-                server
-            } else {
-                let server = Uuid::new_v4().to_string();
-                set(&mut table, "uuid", &server)?;
-                server
+    pub async fn open(b: &Bootstrap) -> Result<Self> {
+        let r = b.resources()?;
+        ensure!(
+            r.data_version == 1
+                && r.previous
+                    .is_none_or(|p| p.manifest_version == 2 && p.data_version == 1),
+            "Unsupported Rime data format"
+        );
+        let config: Config = b.config()?;
+        ensure!(
+            (1..=MAX_BOOK / (1 << 20)).contains(&config.max_book_mib),
+            "Invalid book limit"
+        );
+        let files = b.files()?;
+        let restoring = r.previous.is_some_and(|p| p.restoring);
+        let db = b.database(&[library, receipts]).await?;
+        db.transaction(move |conn| {
+            let (id, snapshot): (String, String) = conn.query_row(
+                "SELECT server,snapshot FROM library WHERE singleton=1",
+                [],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )?;
+            Uuid::parse_str(&id)?;
+            Uuid::parse_str(&snapshot)?;
+            if restoring {
+                conn.execute(
+                    "UPDATE library SET snapshot=? WHERE singleton=1",
+                    [Uuid::new_v4().to_string()],
+                )?;
             }
-        };
-        tx.commit()?;
+            conn.prepare("SELECT book,received FROM books LIMIT 0")?;
+            conn.prepare("SELECT fingerprint FROM receipts LIMIT 0")?;
+            Ok(())
+        })
+        .await?;
         Ok(Self {
             db,
-            server,
-            root: root.join("objects"),
+            files,
+            config,
             writers: std::array::from_fn(|_| Mutex::new(None)),
         })
     }
 
-    fn write<R>(
-        &self,
-        cancel: &CancellationToken,
-        op: impl FnOnce(&mut Writer<'_>) -> Result<R>,
-    ) -> Result<R> {
-        let tx = self.db.begin_write()?;
-        active(cancel)?;
-        let value = op(&mut tx.open_table(DATA)?)?;
-        active(cancel)?;
-        tx.commit()?;
-        Ok(value)
-    }
-
-    pub(super) fn item(&self, ns: &str, id: &str) -> Result<Item> {
-        book(&self.db.begin_read()?.open_table(DATA)?, ns, id)
-    }
-
-    pub(super) fn register(
-        &self,
-        ns: &str,
-        meta: Meta,
-        ready: bool,
-        cancel: &CancellationToken,
-    ) -> Result<()> {
-        self.write(cancel, |table| {
-            let mut item = get::<Item>(table, &book_key(ns, &meta.id))?.unwrap_or_else(|| Item {
-                meta: meta.clone(),
-                shelf: ShelfState::default(),
-                head: Head::default(),
-                ready: false,
-                cursor: 0,
-            });
-            ensure!(
-                item.meta.bytes == meta.bytes
-                    && item.meta.parts == meta.parts
-                    && item.meta.format == meta.format,
-                Code::Conflict
-            );
-            if item.cursor == 0 || item.ready != ready {
-                item.ready = ready;
-                publish(table, ns, &mut item)?;
-            }
-            Ok(())
-        })
-    }
-
-    fn catalog(&self, ns: &str, after: i64) -> Result<Catalog> {
-        ensure!(after >= 0, Code::InvalidArgument);
-        let tx = self.db.begin_read()?;
-        let table = tx.open_table(DATA)?;
-        let ids: Vec<String> = page(&table, &format!("{ns}/change/"), &format!("{after:019}"))?;
-        let mut items = Vec::with_capacity(ids.len());
-        for id in ids {
-            let mut item = book(&table, ns, &id)?;
-            item.ready &= !item.shelf.trashed;
-            items.push(item);
-        }
-        Ok(Catalog {
-            server: self.server.clone(),
-            shelf_edits: true,
-            annotations: true,
-            items,
-        })
-    }
-
-    fn progress(
-        &self,
-        ns: &str,
-        edit: Change<Progress>,
-        cancel: &CancellationToken,
-    ) -> Result<Reply> {
-        let Change { book: id, value: p } = edit;
-        ensure!(
-            p.seq > 0
-                && p.base >= 0
-                && Uuid::parse_str(&p.op).is_ok()
-                && Uuid::parse_str(&p.device).is_ok(),
-            Code::InvalidArgument
-        );
-        self.write(cancel, |table| {
-            let mut item = book(table, ns, &id)?;
-            ensure!(
-                p.position.part < item.meta.parts && p.position.offset <= 65536,
-                Code::InvalidArgument
-            );
-            // Route keys are unique across all books in this personal space. Commit the
-            // receipt with the progress and keep it for at least 24 hours after a lost reply.
-            let now = std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)?
-                .as_secs();
-            prune(table, ns, now)?;
-            let request = format!("{ns}/request/{}", p.op);
-            let fingerprint = digest(&serde_json::to_vec(&(&id, &p))?);
-            if let Some((old, result)) = get::<(String, Reply)>(table, &request)? {
-                ensure!(old == fingerprint, Code::Conflict);
-                return Ok(result);
-            }
-            let device = format!("{ns}/seq/{id}/{}", p.device);
-            let fresh = get::<i64>(table, &device)?.is_none_or(|seq| seq < p.seq);
-            if fresh {
-                set(table, &device, &p.seq)?;
-            }
-            let changed = p.position != item.head.position;
-            let conflict = changed && (!fresh || p.base != item.head.revision);
-            if !conflict && (changed || item.head.revision == 0) {
-                item.head.revision += 1;
-                item.head.position = p.position;
-                publish(table, ns, &mut item)?;
-            }
-            let result = Reply {
-                head: item.head,
-                conflict,
-            };
-            set(table, &request, &(fingerprint, &result))?;
-            set(
-                table,
-                &format!("{ns}/expire/{:020}/{}", now + 86400, p.op),
-                &p.op,
-            )?;
-            Ok(result)
-        })
-    }
-
-    fn edit(
-        &self,
-        ns: &str,
-        edit: Change<ShelfEdit>,
-        cancel: &CancellationToken,
-    ) -> Result<ShelfReply> {
-        ensure!(edit.value.valid(), Code::InvalidArgument);
-        self.write(cancel, |table| {
-            let mut item = book(table, ns, &edit.book)?;
-            let shelf = &mut item.shelf;
-            let mut conflict = false;
-            let before = shelf.clone();
-            match edit.value {
-                ShelfEdit::Rename { base, title } if shelf.title.as_ref() != Some(&title) => {
-                    conflict = base != shelf.title_version;
-                    if !conflict {
-                        shelf.title = Some(title);
-                        shelf.title_version += 1;
-                    }
-                }
-                ShelfEdit::Trash { base, trashed } if shelf.trashed != trashed => {
-                    conflict = base != shelf.trash_version;
-                    if !conflict {
-                        shelf.trashed = trashed;
-                        shelf.trash_version += 1;
-                    }
-                }
-                _ => {}
-            }
-            if *shelf != before {
-                publish(table, ns, &mut item)?;
-            }
-            Ok(ShelfReply {
-                shelf: item.shelf,
-                conflict,
-            })
-        })
-    }
-
-    fn records<T: Record>(&self, ns: &str, query: Change<String>) -> Result<Vec<T>> {
-        ensure!(
-            query.value.is_empty() || Uuid::parse_str(&query.value).is_ok(),
-            Code::InvalidArgument
-        );
-        let tx = self.db.begin_read()?;
-        let table = tx.open_table(DATA)?;
-        book(&table, ns, &query.book)?;
-        page(
-            &table,
-            &format!("{ns}/{}/{}/", T::KIND, query.book),
-            &query.value,
-        )
-    }
-
-    fn save<T: Record>(
-        &self,
-        ns: &str,
-        change: Change<Vec<T>>,
-        cancel: &CancellationToken,
-    ) -> Result<()> {
-        ensure!(
-            (1..=PAGE_SIZE as usize).contains(&change.value.len()),
-            Code::InvalidArgument
-        );
-        self.write(cancel, |table| {
-            let mut item = book(table, ns, &change.book)?;
-            let mut changed = false;
-            for record in change.value {
-                ensure!(
-                    Uuid::parse_str(record.id()).is_ok() && record.check(&item.meta),
-                    Code::InvalidArgument
-                );
-                let key = format!("{ns}/{}/{}/{}", T::KIND, change.book, record.id());
-                if get::<T>(table, &key)?.is_none_or(|old| !old.deleted() && record.deleted()) {
-                    set(table, &key, &record)?;
-                    changed = true;
-                }
-            }
-            if changed {
-                publish(table, ns, &mut item)?;
-            }
-            Ok(())
-        })
-    }
-
-    pub fn handle(
+    pub async fn handle(
         &self,
         ns: &str,
         op: &str,
@@ -363,28 +314,32 @@ impl Store {
     ) -> Result<Vec<u8>> {
         active(cancel)?;
         ensure!(valid_id(ns), Code::Forbidden);
+        let write = scope(op).ok_or(Code::Forbidden)? == "rime:write";
+        ensure!(!write || !self.config.read_only, Code::Forbidden);
         match op {
-            "catalog.list" => reply(self.catalog(ns, parse(data)?)?),
-            "book.begin" => reply(self.begin(ns, parse(data)?, cancel)?),
-            "block.get" => self.download(ns, parse(data)?),
-            "block.put" => reply(self.upload(ns, data, cancel)?),
-            "progress.put" => reply(self.progress(ns, parse(data)?, cancel)?),
-            "shelf.edit" => reply(self.edit(ns, parse(data)?, cancel)?),
-            "marks.list" => reply(self.records::<Mark>(ns, parse(data)?)?),
-            "notes.list" => reply(self.records::<Annotation>(ns, parse(data)?)?),
-            "marks.put" => {
-                self.save::<Mark>(ns, parse(data)?, cancel)?;
-                reply(())
+            "book.begin" => {
+                return Ok(serde_json::to_vec(
+                    &self.begin(ns, parse(data)?, cancel).await?,
+                )?);
             }
-            "notes.put" => {
-                self.save::<Annotation>(ns, parse(data)?, cancel)?;
-                reply(())
-            }
-            _ => Err(Code::Forbidden.into()),
+            "block.get" => return self.download(ns, parse(data)?, cancel).await,
+            "block.put" => return Ok(serde_json::to_vec(&self.upload(ns, data, cancel).await?)?),
+            _ => {}
+        }
+        let (ns, op, data, cancel) = (ns.to_owned(), op.to_owned(), data.to_vec(), cancel.clone());
+        let execute = move |db: &Connection| {
+            active(&cancel)?;
+            let value = metadata(db, &ns, &op, &data)?;
+            active(&cancel)?;
+            Ok(value)
+        };
+        if write {
+            self.db.transaction(move |tx| execute(tx)).await
+        } else {
+            self.db.run(move |conn| execute(conn)).await
         }
     }
 }
-
 trait Record: Serialize + DeserializeOwned {
     const KIND: &'static str;
     fn id(&self) -> &str;

@@ -2,7 +2,7 @@
 mod files;
 mod store;
 use reign_service::{
-    Bootstrap, CallContext,
+    Audit, Bootstrap, CallContext, LogEvent, LogLevel, Outcome,
     route::{
         self, Admission, Call, Code, Codec, Host, Mode, Open, Protection, SessionInfo, Stream,
     },
@@ -15,7 +15,8 @@ use std::{
 use tokio::sync::Semaphore;
 
 struct Service {
-    store: Arc<store::Store>,
+    store: store::Store,
+    audit: Audit,
     workers: Arc<Semaphore>,
     spaces: Mutex<HashMap<String, Weak<Semaphore>>>,
 }
@@ -84,15 +85,80 @@ impl Host for Service {
             }
         }
         call.remaining_budget_ms()?;
-        let db = self.store.clone();
-        let cancel = call.cancelled.clone();
-        let response = tokio::task::spawn_blocking(move || {
-            let _slots = (slot, personal);
-            db.handle(&namespace, &call.open.operation, &data, &cancel)
-        })
-        .await
-        .map_err(|_| Code::Internal)?
-        .map_err(|e| e.downcast_ref::<Code>().copied().unwrap_or(Code::Internal))?;
+        let _slots = (slot, personal);
+        let op = &call.open.operation;
+        let start = std::time::Instant::now();
+        let response = self
+            .store
+            .handle(&namespace, op, &data, &call.cancelled)
+            .await
+            .map_err(|e| e.downcast_ref::<Code>().copied().unwrap_or(Code::Internal));
+        let action = match op.as_str() {
+            "book.begin" => Some("book.register"),
+            "block.put"
+                if response.as_ref().is_ok_and(|bytes| {
+                    serde_json::from_slice::<rime_protocol::Upload>(bytes)
+                        .is_ok_and(|result| result.ready)
+                }) =>
+            {
+                Some("library.import")
+            }
+            "block.put" if response.is_err() => Some("library.upload"),
+            "progress.put" => Some("progress.write"),
+            "shelf.edit" => Some(
+                match serde_json::from_slice::<Change<rime_protocol::ShelfEdit>>(&data)
+                    .map(|c| c.value)
+                {
+                    Ok(rime_protocol::ShelfEdit::Trash { trashed: true, .. }) => "book.delete",
+                    Ok(rime_protocol::ShelfEdit::Trash { trashed: false, .. }) => "book.restore",
+                    Ok(rime_protocol::ShelfEdit::Rename { .. }) => "book.rename",
+                    Err(_) => "book.edit",
+                },
+            ),
+            "marks.put" => Some("bookmark.write"),
+            "notes.put" => Some("note.write"),
+            _ => None,
+        };
+        if let Some(action) = action {
+            let conflict = response.as_ref().is_ok_and(|bytes| match op.as_str() {
+                "progress.put" => {
+                    serde_json::from_slice::<rime_protocol::Reply>(bytes).is_ok_and(|r| r.conflict)
+                }
+                "shelf.edit" => {
+                    serde_json::from_slice::<ShelfReply>(bytes).is_ok_and(|r| r.conflict)
+                }
+                _ => false,
+            });
+            let outcome = match &response {
+                Ok(_) if !conflict => Outcome::Success,
+                Err(Code::Forbidden | Code::InvalidArgument | Code::Conflict | Code::TooLarge)
+                | Ok(_) => Outcome::Denied,
+                _ => Outcome::Failure,
+            };
+            let audit = self.audit.record(&ctx, action, outcome).await;
+            let mut log = LogEvent::new(
+                if audit.is_err() {
+                    LogLevel::Error
+                } else {
+                    LogLevel::Info
+                },
+                "Rime operation",
+            )
+            .request(&ctx, op)
+            .elapsed(start.elapsed().as_millis() as u64);
+            if audit.is_err() {
+                log = log.error_code(Code::OutcomeUnknown.as_str());
+            } else if let Err(err) = &response {
+                log = log.error_code(err.as_str());
+            } else if conflict {
+                log = log.error_code(Code::Conflict.as_str());
+            }
+            let _ = log.emit();
+            if audit.is_err() && response.is_ok() {
+                return Err(Code::OutcomeUnknown);
+            }
+        }
+        let response = response?;
         stream.send(response).await
     }
 }
@@ -105,7 +171,8 @@ async fn main() -> anyhow::Result<()> {
         "Invalid Rime registration"
     );
     let service = Service {
-        store: Arc::new(store::Store::open(&bootstrap.data_dir)?),
+        store: store::Store::open(&bootstrap).await?,
+        audit: bootstrap.audit()?,
         workers: Arc::new(Semaphore::new(12)),
         spaces: Mutex::default(),
     };

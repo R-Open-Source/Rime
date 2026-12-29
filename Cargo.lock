@@ -5313,15 +5313,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "redb"
-version = "5.0.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "ef6032b210f6fbd634cb44e40f960d25b7b48f93f7e6a7d4b4e30692f5c7717c"
-dependencies = [
- "libc",
-]
-
-[[package]]
 name = "redox_syscall"
 version = "0.5.18"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -5391,8 +5382,8 @@ checksum = "d902046e6a28a1e4c3cab97258a0ce11e994903f01c2d97a9447a0b3df85f4f6"
 
 [[package]]
 name = "reign-client"
-version = "0.3.0-pre.1"
-source = "git+https://github.com/R-Open-Source/Reign.git?rev=a757a33277bc4586e0801a2aaf792eff5ffc5530#a757a33277bc4586e0801a2aaf792eff5ffc5530"
+version = "0.4.0-pre.1"
+source = "git+https://github.com/R-Open-Source/Reign.git?tag=v0.4.0-pre.1#a04358f98f45b42990fb53fb6f73ba731a277430"
 dependencies = [
  "anyhow",
  "axum",
@@ -5411,8 +5402,8 @@ dependencies = [
 
 [[package]]
 name = "reign-package"
-version = "0.3.0-pre.1"
-source = "git+https://github.com/R-Open-Source/Reign.git?rev=a757a33277bc4586e0801a2aaf792eff5ffc5530#a757a33277bc4586e0801a2aaf792eff5ffc5530"
+version = "0.4.0-pre.1"
+source = "git+https://github.com/R-Open-Source/Reign.git?tag=v0.4.0-pre.1#a04358f98f45b42990fb53fb6f73ba731a277430"
 dependencies = [
  "anyhow",
  "base64 0.22.1",
@@ -5430,14 +5421,16 @@ dependencies = [
 
 [[package]]
 name = "reign-service"
-version = "0.3.0-pre.1"
-source = "git+https://github.com/R-Open-Source/Reign.git?rev=a757a33277bc4586e0801a2aaf792eff5ffc5530#a757a33277bc4586e0801a2aaf792eff5ffc5530"
+version = "0.4.0-pre.1"
+source = "git+https://github.com/R-Open-Source/Reign.git?tag=v0.4.0-pre.1#a04358f98f45b42990fb53fb6f73ba731a277430"
 dependencies = [
  "anyhow",
  "base64 0.22.1",
  "route-sdk",
+ "rusqlite",
  "serde",
  "serde_json",
+ "tempfile",
  "tokio",
  "zeroize",
 ]
@@ -5589,7 +5582,6 @@ name = "rime-server"
 version = "0.2.0"
 dependencies = [
  "anyhow",
- "redb",
  "reign-package",
  "reign-service",
  "rime-protocol",
@@ -5619,7 +5611,7 @@ dependencies = [
 [[package]]
 name = "route-sdk"
 version = "1.0.0-pre.2"
-source = "git+https://github.com/R-Open-Source/Reign.git?rev=a757a33277bc4586e0801a2aaf792eff5ffc5530#a757a33277bc4586e0801a2aaf792eff5ffc5530"
+source = "git+https://github.com/R-Open-Source/Reign.git?tag=v0.4.0-pre.1#a04358f98f45b42990fb53fb6f73ba731a277430"
 dependencies = [
  "async-trait",
  "base64 0.22.1",

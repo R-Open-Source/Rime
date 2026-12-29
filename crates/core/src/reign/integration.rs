@@ -430,20 +430,20 @@ fn sync_across_devices() -> anyhow::Result<()> {
     assert_eq!(header.codec, "identity");
     assert_eq!(bytes, &full[..BLOCK]);
     assert!(remote.raw("block.get", query).is_err());
+    let transition = |name: &str| -> anyhow::Result<()> {
+        let file = std::path::PathBuf::from(env::var("RIME_TEST_DIR")?).join(name);
+        fs::write(&file, [])?;
+        let start = std::time::Instant::now();
+        while file.try_exists()? {
+            anyhow::ensure!(
+                start.elapsed().as_secs() < 80,
+                "Service operation timed out"
+            );
+            std::thread::sleep(std::time::Duration::from_millis(80));
+        }
+        Ok(())
+    };
     if env::var("RIME_TEST_LIFECYCLE").as_deref() == Ok("1") {
-        let transition = |name: &str| -> anyhow::Result<()> {
-            let file = std::path::PathBuf::from(env::var("RIME_TEST_DIR")?).join(name);
-            fs::write(&file, [])?;
-            let start = std::time::Instant::now();
-            while file.try_exists()? {
-                anyhow::ensure!(
-                    start.elapsed().as_secs() < 80,
-                    "Service operation timed out"
-                );
-                std::thread::sleep(std::time::Duration::from_millis(80));
-            }
-            Ok(())
-        };
         let before = remote.catalog(0)?;
         transition("upgrade")?;
         let after = remote.catalog(0)?;
@@ -466,6 +466,35 @@ fn sync_across_devices() -> anyhow::Result<()> {
             "Verified upgrade, new writes and rollback with current metadata and original bytes"
         );
     }
+    let baseline = remote.catalog(0)?;
+    let current = baseline
+        .items
+        .iter()
+        .find(|item| item.meta.id == *id)
+        .unwrap();
+    let previous = a.book(id)?;
+    transition("readonly")?;
+    assert_eq!(remote.catalog(0)?.server, baseline.server);
+    assert!(
+        remote
+            .change::<ShelfReply>(
+                "shelf.edit",
+                id,
+                &ShelfEdit::Rename {
+                    base: current.shelf.title_version,
+                    title: "应拒绝的书名".into()
+                }
+            )
+            .is_err()
+    );
+    transition("writable")?;
+    transition("backup")?;
+    a.rename_book(id, "备份后的新书名")?;
+    a.save(id, pos(0))?;
+    a.sync(&cfg)?;
+    assert_eq!(a.book(id)?.title, "备份后的新书名");
+    assert_eq!(a.book(id)?.position, pos(0));
+    a.toggle_mark(id, pos(0), "恢复时保留本地书签")?;
     // A refresh changes the token while retaining the space and the current Route connection.
     cfg.inner
         .credentials
@@ -500,9 +529,35 @@ fn sync_across_devices() -> anyhow::Result<()> {
     drop(mobile);
     assert!(SyncConfig::restore(&local_b, "rime-android", vault.clone()).is_err());
     assert!(vault.0.lock().unwrap().is_empty());
-    for session in [headset, second] {
-        session.logout()?;
-    }
+    second.logout()?;
+    transition("restore")?;
+    assert!(Remote::new(&headset).and_then(|r| r.catalog(0)).is_err());
+    let restored = login("rime-desktop", "admin", false)?;
+    let snapshot = Remote::new(&restored)?.catalog(0)?;
+    assert_eq!(snapshot.server, baseline.server);
+    assert_ne!(snapshot.snapshot, baseline.snapshot);
+    assert!(a.send_reading(&restored, id).is_err());
+    let resumed = a.sync(&restored)?;
+    assert_eq!((resumed.sent_bytes, resumed.received_bytes), (0, 0));
+    assert_eq!(a.book(id)?.title, previous.title);
+    assert_eq!(a.book(id)?.position, previous.position);
+    let mut fresh = Library::open(root.path().join("restored"))?;
+    assert_eq!(fresh.sync(&restored)?.downloaded, 2);
+    assert_eq!(sha_file(&fresh.original(id)?)?, *id);
+    assert_eq!(sha_file(&fresh.original(&comic.id)?)?, comic.id);
+    assert_eq!(fresh.book(id)?.title, previous.title);
+    assert_eq!(fresh.book(id)?.position, previous.position);
+    assert_eq!(fresh.annotations(id)?.len(), 55);
+    assert!(
+        fresh
+            .marks(id)?
+            .iter()
+            .any(|m| m.label == "恢复时保留本地书签")
+    );
+    restored.logout()?;
+    println!(
+        "Verified read-only mode, recovery of both originals and metadata, revoked grants, refreshed cursors and pending local edits"
+    );
     println!(
         "Verified {} bytes, resumed after {BLOCK}, sent {} bytes, recovered lost reply at rev 5",
         book.bytes, sent.sent_bytes

@@ -48,6 +48,10 @@ impl Library {
             binding == format!("{}#{}", remote.base, device.server),
             "服务器已改变"
         );
+        ensure!(
+            self.setting("reign_snapshot")?.as_deref() == Some(device.snapshot.as_str()),
+            "服务端已恢复备份，请先同步书架"
+        );
         self.flush_progress(&remote, &self.book(id)?)?;
         self.push_marks(&remote, id)?;
         ensure!(
@@ -74,6 +78,107 @@ impl Library {
         Ok(query
             .query_map([], |row| Ok((read_book(row)?, row.get("known")?)))?
             .collect::<rusqlite::Result<_>>()?)
+    }
+
+    /// Reign revokes the old grants on restore. After a new login and sync
+    /// consent, reconcile the restored catalog before trusting any old cursor
+    /// or replaying an outbox. Do not hold a write transaction over the network.
+    fn reconcile_snapshot(&mut self, remote: &Remote, source: &Catalog) -> Result<bool> {
+        Uuid::parse_str(&source.snapshot)?;
+        match self.setting("reign_snapshot")? {
+            Some(id) if id == source.snapshot => return Ok(false),
+            None => {
+                self.db.execute(
+                    "INSERT INTO settings VALUES('reign_snapshot',?)",
+                    [&source.snapshot],
+                )?;
+                return Ok(false);
+            }
+            _ => {}
+        }
+        self.db.execute_batch("DROP TABLE IF EXISTS temp.restored;
+            CREATE TEMP TABLE restored(id TEXT PRIMARY KEY, ready INTEGER NOT NULL, trashed INTEGER NOT NULL,
+                title TEXT, title_version INTEGER NOT NULL, trash_version INTEGER NOT NULL, part INTEGER NOT NULL,
+                off INTEGER NOT NULL, revision INTEGER NOT NULL);")?;
+        let mut cursor = 0;
+        loop {
+            let page = remote.catalog(cursor)?;
+            ensure!(
+                page.server == source.server && page.snapshot == source.snapshot,
+                "同步时服务端已改变，请重试"
+            );
+            let tx = self.db.transaction()?;
+            for entry in &page.items {
+                ensure!(
+                    entry.meta.valid() && entry.cursor > cursor && entry.shelf.valid(),
+                    "恢复的远端书目无效"
+                );
+                ensure!(
+                    entry.head.position.part < entry.meta.parts
+                        && entry.head.position.offset <= 65536
+                        && entry.head.revision >= 0,
+                    "恢复的阅读进度无效"
+                );
+                tx.execute(
+                    "INSERT OR REPLACE INTO restored VALUES(?,?,?,?,?,?,?,?,?)",
+                    params![
+                        entry.meta.id,
+                        entry.ready,
+                        entry.shelf.trashed,
+                        entry.shelf.title,
+                        entry.shelf.title_version,
+                        entry.shelf.trash_version,
+                        entry.head.position.part,
+                        entry.head.position.offset,
+                        entry.head.revision
+                    ],
+                )?;
+                cursor = entry.cursor;
+            }
+            tx.commit()?;
+            if page.items.len() < PAGE_SIZE as usize {
+                break;
+            }
+        }
+        self.apply_snapshot(&source.snapshot)?;
+        Ok(true)
+    }
+
+    fn apply_snapshot(&mut self, snapshot: &str) -> Result<()> {
+        let tx = self.db.transaction()?;
+        // Acknowledged titles, trash and progress follow the restored backup.
+        // Retain actual local edits and resubmit live marks and annotations by
+        // immutable ID. Acknowledged, obsolete tombstones must not delete them.
+        tx.execute_batch("
+            DELETE FROM settings WHERE key IN ('shelf_cursor','cursor','annotations_ready');
+            DELETE FROM outbox;
+            DELETE FROM shelf_outbox;
+            DELETE FROM uploaded WHERE book NOT IN (SELECT id FROM restored WHERE ready OR trashed);
+            DELETE FROM shelf WHERE book NOT IN (SELECT id FROM books) AND book NOT IN (SELECT id FROM restored);
+            UPDATE shelf SET title=CASE WHEN title_dirty THEN shelf.title ELSE r.title END,
+                title_version=r.title_version, trash_version=r.trash_version,
+                trashed=CASE WHEN trash_dirty THEN shelf.trashed ELSE r.trashed END,
+                remote_meta=CASE WHEN r.trashed THEN remote_meta END
+                FROM restored AS r WHERE shelf.book=r.id;
+            UPDATE shelf SET title_version=0, trash_version=0, remote_meta=NULL,
+                title_dirty=title IS NOT NULL WHERE book NOT IN (SELECT id FROM restored);
+            DELETE FROM views WHERE book IN (SELECT id FROM restored) AND
+                book IN (SELECT id FROM books WHERE NOT dirty AND remote_part IS NULL);
+            UPDATE books SET part=r.part,off=r.off,revision=CASE WHEN r.revision>0 THEN r.revision-1 ELSE 0 END
+                FROM restored AS r WHERE books.id=r.id AND NOT dirty AND remote_part IS NULL;
+            UPDATE books SET revision=0, seq=seq+1, dirty=1,remote_part=NULL,remote_off=NULL
+                WHERE remote_part IS NOT NULL OR dirty OR (id NOT IN (SELECT id FROM restored) AND revision>0);
+            DELETE FROM marks WHERE deleted AND NOT dirty;
+            DELETE FROM annotations WHERE deleted AND NOT dirty;
+            UPDATE marks SET dirty=1 WHERE NOT deleted;
+            UPDATE annotations SET dirty=1 WHERE NOT deleted;
+            DROP TABLE temp.restored;")?;
+        tx.execute(
+            "INSERT OR REPLACE INTO settings VALUES('reign_snapshot',?)",
+            [snapshot],
+        )?;
+        tx.commit()?;
+        Ok(())
     }
 
     pub fn sync(&mut self, cfg: &SyncConfig) -> Result<SyncReport> {
@@ -113,6 +218,9 @@ impl Library {
                 "INSERT INTO settings(key,val) VALUES('binding',?)",
                 [&binding],
             )?;
+        }
+        if self.reconcile_snapshot(&remote, &first)? {
+            cursor = 0;
         }
         let pending = self.pending_shelf()?;
         ensure!(
@@ -157,7 +265,10 @@ impl Library {
         }
         loop {
             let page = remote.catalog(cursor)?;
-            ensure!(page.server == first.server, "服务端身份已改变");
+            ensure!(
+                page.server == first.server && page.snapshot == first.snapshot,
+                "服务端身份或备份已改变"
+            );
             for entry in &page.items {
                 ensure!(
                     entry.meta.valid() && entry.cursor > cursor,

@@ -23,6 +23,10 @@ on:
         description: Require all four locally signed APKs in the matching draft
         type: boolean
         default: false
+      require_service:
+        description: Require all three signed Reign packages and their publisher in the draft
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -154,9 +158,14 @@ jobs:
           pattern: rime-*
           merge-multiple: true
           path: target/preview
-      - name: Verify archives and staged mobile apps, then publish the Preview
+      - name: Prepare the service signature verifier
+        run: |
+          rustup update stable --no-self-update
+          rustup default stable
+      - name: Verify archives and staged apps and services, then publish the Preview
         env:
           GH_TOKEN: ${{ github.token }}
           PREVIEW_TAG: ${{ needs.plan.outputs.tag }}
           REQUIRE_MOBILE: ${{ inputs.require_mobile }}
+          REQUIRE_SERVICE: ${{ inputs.require_service }}
         run: python3 scripts/publish-preview.py publish

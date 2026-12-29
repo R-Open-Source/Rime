@@ -1,15 +1,43 @@
-manifest_version = 1
+manifest_version = 2
 app_id = "rime"
 service_id = "rime"
 name = "Rime 书库同步"
 release = "0.2.0-preview.1"
-min_reign = "0.3.0-pre.1"
+min_reign = "0.4.0-pre.1"
 kind = "service"
 route_major = 1
 api_major = 1
-storage = "service"
 data_version = 1
 isolation = "personal"
+
+[database]
+engine = "sqlite"
+schema_version = 2
+backup_before_migration = true
+
+[storage]
+files = true
+cache = false
+
+[logging]
+level = "info"
+retention_days = 14
+max_size_mb = 32
+
+[audit]
+enabled = true
+
+[config.read_only]
+kind = "boolean"
+label = "只读模式，暂停上传和书库修改"
+default = false
+
+[config.max_book_mib]
+kind = "integer"
+label = "新上传单本原件的大小上限（MiB）"
+default = 16384
+min = 1
+max = 16384
 
 [[capabilities]]
 id = "read"

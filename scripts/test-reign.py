@@ -21,7 +21,7 @@ sys.dont_write_bytecode = True
 sys.path.insert(0, str(REIGN / "tests"))
 import e2e
 import portal
-from services import HOME, free_port, import_file, wait_for
+from services import HOME, exported, free_port, import_file, wait_for
 
 
 @contextlib.contextmanager
@@ -136,6 +136,33 @@ def authorize(browser, url, code):
         assert client.getresponse().status == 200
 
 
+def data_fields(admin):
+    page = admin.call("/admin/data?service=rime")
+    assert "SQLite · 结构 2" in page and 'id="data-refresh"' not in page
+    form = e2e.Inputs(page).values
+    return {key: form[key] for key in ("csrf", "service", "generation")}
+
+
+def audit_checks(admin):
+    records = exported(admin, "/admin/audit/download?service=rime")
+    writes = [e for e in records if e["source"] == "service" and e["result"] == "success"]
+    assert {w["action"] for w in writes} >= {"book.register", "library.import", "progress.write",
+        "book.rename", "book.delete", "book.restore", "bookmark.write", "note.write"}
+    assert any(e["action"] == "book.rename" and e["result"] == "denied" for e in records)
+    write = next(e for e in writes if e["action"] == "library.import")
+    assert write["target"] == "block.put"
+    query = urlencode(dict(request=write["request_id"], service="rime"))
+    trace = exported(admin, "/admin/logs/download?" + query)
+    assert {row["source"] for row in trace} >= {"route", "sdk"}
+    assert all(row["request_id"] == write["request_id"] for row in trace)
+    assert any(row["actor"] == write["actor"] and row["elapsed_ms"] is not None for row in trace)
+    logs = exported(admin, "/admin/logs/download?service=rime")
+    report = json.dumps([records, logs], ensure_ascii=False)
+    for private in ("备份后的新书名", "恢复时保留本地书签", "等风来", "这里有一棵老树", "读完以后", "access_token", "refresh_token"):
+        assert private not in report
+    print("Verified SDK and Route logs, linked business audit and content exclusion", flush=True)
+
+
 def check(tmp):
     publisher, payload = package(tmp)
     with instance(tmp, publisher) as (admin, csrf):
@@ -161,6 +188,7 @@ def check(tmp):
         with running(cmd, cwd=ROOT, env=env) as test:
             deadline = time.monotonic()+240
             count = 0
+            point = None
             pending = tmp / "pending.json"
             while test.poll() is None:
                 if time.monotonic() > deadline:
@@ -183,8 +211,30 @@ def check(tmp):
                     admin.call(HOME+"/action", dict(fields, action="rollback"), 303)
                     wait_for(admin, lambda page: "运行中" in page and "回滚" in page)
                     rollback.unlink()
+                for action in ("readonly", "writable", "backup", "restore"):
+                    signal = tmp / action
+                    if not signal.exists():
+                        continue
+                    fields = data_fields(admin)
+                    if action in {"readonly", "writable"}:
+                        change = "/admin/data/config"
+                        admin.call(change, {**fields, "value.max_book_mib": "0"}, 400)
+                        admin.call(change, {**fields, "value.read_only": str(action == "readonly").lower()}, 303)
+                    elif action == "backup":
+                        admin.call("/admin/data/action", dict(fields, action="backup"), 303)
+                    else:
+                        assert point is not None
+                        admin.call("/admin/data/action", dict(fields, action="restore",
+                                   backup=point, confirm="rime"), 303)
+                    wait_for(admin, lambda page: "运行中" in page)
+                    if action == "backup":
+                        data = admin.call("/admin/data?service=rime")
+                        assert "手动" in data
+                        point = e2e.Inputs(data).values["backup"]
+                    signal.unlink()
                 time.sleep(0.05)
-            assert test.returncode == 0 and count == 4, "Failed or incomplete Reign exercise"
+            assert test.returncode == 0 and count == 5, "Failed or incomplete Reign exercise"
+        audit_checks(admin)
         page = wait_for(admin, lambda html: "运行中" in html)
         admin.call(HOME+"/action", dict(e2e.Inputs(page).values,action="stop"),303)
         page = wait_for(admin, lambda html: "已停用" in html)
@@ -195,4 +245,4 @@ def check(tmp):
 
 if __name__ == "__main__":
     with tempfile.TemporaryDirectory(prefix="rime-test-") as tmp:
-        check(Path(tmp))
+        check(Path(tmp).resolve())
