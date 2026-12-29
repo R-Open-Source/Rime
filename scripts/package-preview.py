@@ -16,7 +16,7 @@ if TRIPLE and TRIPLE not in {"x86_64-apple-darwin", "aarch64-apple-darwin"}:
 BUILD = TARGET / TRIPLE / "release"
 OUTPUT = TARGET / "preview"
 VERSION = re.search(r'^version = "([^"]+)"', (ROOT / "Cargo.toml").read_text(), re.M)[1]
-TAG = os.environ.get("RIME_RELEASE_TAG", f"v{VERSION}-preview.1")
+TAG = os.environ.get("RIME_RELEASE_TAG", (ROOT / "crates/core/PREVIEW").read_text().strip())
 if not re.fullmatch(rf"v{re.escape(VERSION)}-preview\.[1-9]\d*", TAG):
     raise ValueError("Expected a preview tag matching Cargo.toml")
 

@@ -16,7 +16,7 @@ android {
         applicationId = "io.github.ayasukaran.rread.psp"
         minSdk = 35
         targetSdk = 35
-        versionCode = 6
+        versionCode = 7
         versionName = "0.1.5"
 
         ndk { abiFilters.add("arm64-v8a") }

@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 cd "$(dirname "$0")/.."
+export MACOSX_DEPLOYMENT_TARGET="${MACOSX_DEPLOYMENT_TARGET:-11.0}"
 profile=release
 flags=(--release)
 case "${1:-}" in
@@ -43,8 +44,8 @@ if [[ -n "${RIME_BUILD_NUMBER:-}" ]]; then
     plutil -replace CFBundleVersion -string "$RIME_BUILD_NUMBER" "$plist"
 fi
 if [[ -z "$feed" ]]; then
-    version=$(plutil -extract CFBundleShortVersionString raw "$plist")
-    plutil -insert RimeReleaseTag -string "${RIME_RELEASE_TAG:-v${version}-preview.1}" "$plist"
+    tag="${RIME_RELEASE_TAG:-$(cat crates/core/PREVIEW)}"
+    plutil -insert RimeReleaseTag -string "$tag" "$plist"
 fi
 icons="$stage/Rime.iconset"
 mkdir "$icons"
@@ -81,5 +82,19 @@ if [[ -n "$feed" ]]; then
 fi
 codesign "${sign[@]}" "$app"
 codesign --verify --deep --strict "$app"
+binary="$app/Contents/MacOS/Rime"
+# The Intel builder can also create ARM64 bundles it cannot run. Check
+# the Swift runtime path on both architectures and launch native builds.
+otool -l "$binary" > "$stage/load-commands"
+grep -F 'path /usr/lib/swift (offset ' "$stage/load-commands" >/dev/null || {
+    echo "Missing Swift runtime search path" >&2
+    exit 1
+}
+if [[ -z "$feed" && "$(lipo -archs "$binary")" == "$(uname -m)" ]]; then
+    test "$(env -u DYLD_LIBRARY_PATH -u DYLD_FALLBACK_LIBRARY_PATH "$binary" --version)" = "Rime $tag" || {
+        echo "The packaged reader did not start with the expected tag" >&2
+        exit 1
+    }
+fi
 python3 scripts/replace-macos-app.py "$app" "$output/Rime.app"
 printf '%s\n' "$output/Rime.app"

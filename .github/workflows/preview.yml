@@ -15,9 +15,10 @@ on:
         type: boolean
         default: true
       number:
-        description: Preview number for the workspace version (ignored on tags)
+        description: Optional preview number override (defaults to crates/core/PREVIEW)
         type: string
-        default: '1'
+        required: false
+        default: ''
       require_mobile:
         description: Require both locally signed APKs in the matching draft
         type: boolean
@@ -80,6 +81,9 @@ jobs:
         run: |
           rustup update stable --no-self-update
           rustup default stable
+      - name: Align the macOS deployment target with Swift
+        if: runner.os == 'macOS'
+        run: echo "MACOSX_DEPLOYMENT_TARGET=11.0" >> "$GITHUB_ENV"
       - name: Prepare Apple Silicon cross-compilation on an Intel host
         if: matrix.platform == 'macos-aarch64' && runner.arch == 'X64'
         run: |

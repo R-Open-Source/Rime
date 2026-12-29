@@ -19,6 +19,17 @@ class PreviewTests(unittest.TestCase):
             with self.assertRaises(SystemExit):
                 preview["validate_tag"](tag)
 
+    def test_checked_in_preview_channel(self):
+        import contextlib
+        import io
+        tag = (preview["ROOT"] / "crates/core/PREVIEW").read_text().strip()
+        preview["validate_tag"](tag)
+        with patch.dict(os.environ, GITHUB_REF_TYPE="branch", GITHUB_REF_NAME="main",
+                        PUBLISH="true", DEFAULT_BRANCH="main", NUMBER=""), \
+             contextlib.redirect_stdout(io.StringIO()) as output:
+            preview["plan"]()
+        self.assertEqual(output.getvalue().strip(), "tag=" + tag)
+
     def test_branch_guard(self):
         with patch.dict(os.environ, GITHUB_REF_TYPE="branch", GITHUB_REF_NAME="feature",
                         PUBLISH="true", DEFAULT_BRANCH="main"):

@@ -6,6 +6,8 @@
 
 **首次升级**　0.1.4 及以前的版本还没有内置安装器。请从 [Rime Releases](https://github.com/R-Open-Source/Rime/releases) 手动安装一次 0.1.5 或更新版本。用同一应用标识覆盖安装，保留数据目录。桌面程序先解压到可写目录再运行。无需升级同步服务器，也无需 GitHub 账号。
 
+**Intel Mac**　0.1.5 Preview 1 的 Intel 阅读器缺少 Swift 运行库搜索路径，可能在窗口出现前退出。请手动下载 Preview 2 或更新版本的 Rime-macos-x86_64.zip，解压后替换应用，保留原书库。
+
 ### 电脑
 
 1. 在书架侧栏点击圆形下载图标，或在阅读时按 **⌘⇧U** 或 **Ctrl+Shift+U**。Mac 也可以从应用菜单选择 **Rime → 检查更新…**。

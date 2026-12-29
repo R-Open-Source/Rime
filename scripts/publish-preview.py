@@ -49,7 +49,8 @@ def plan():
     else:
         if os.getenv("PUBLISH") == "true":
             require(ref == os.environ["DEFAULT_BRANCH"], "Publish from the default branch or a Preview tag")
-        tag = f"v{VERSION}-preview.{os.getenv('NUMBER') or '1'}"
+        number = os.getenv("NUMBER")
+        tag = f"v{VERSION}-preview.{number}" if number else (ROOT / "crates/core/PREVIEW").read_text().strip()
     validate_tag(tag)
     print(f"tag={tag}")
 

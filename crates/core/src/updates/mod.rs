@@ -10,7 +10,7 @@ pub use github::check;
 pub const RELEASES: &str = "https://github.com/R-Open-Source/Rime/releases";
 pub const CURRENT: &str = match option_env!("RIME_RELEASE_TAG") {
     Some(tag) => tag,
-    None => concat!("v", env!("CARGO_PKG_VERSION"), "-preview.1"),
+    None => include_str!("../../PREVIEW").trim_ascii(),
 };
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

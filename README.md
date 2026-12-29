@@ -10,7 +10,7 @@
 
 ## 开发预览版
 
-从 [GitHub Releases](https://github.com/R-Open-Source/Rime/releases) 下载安装。**0.1.4 及更早版本需要手动升级一次。** 从 0.1.5 起，桌面端在书架侧栏点击圆形下载图标，或按 **⌘⇧U / Ctrl+Shift+U** 打开[软件更新](docs/updates.md)。默认每天检查，点「下载更新」后可继续阅读，准备好再点「重启更新」。可单独开启后台自动下载。Android 和 PICO 直装版在书架点「更新」，由系统确认安装。iPhone 和 iPad 使用 App Store 更新。
+从 [GitHub Releases](https://github.com/R-Open-Source/Rime/releases) 下载安装。**0.1.4 及更早版本需要手动升级一次。Intel Mac 请安装 0.1.5 Preview 2 或更新版本。** 从 0.1.5 起，桌面端在书架侧栏点击圆形下载图标，或按 **⌘⇧U / Ctrl+Shift+U** 打开[软件更新](docs/updates.md)。默认每天检查，点「下载更新」后可继续阅读，准备好再点「重启更新」。可单独开启后台自动下载。Android 和 PICO 直装版在书架点「更新」，由系统确认安装。iPhone 和 iPad 使用 App Store 更新。
 
 | 平台 | 当前验证范围 |
 | --- | --- |
