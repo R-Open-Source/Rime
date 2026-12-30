@@ -56,9 +56,15 @@ jobs:
       - name: Save the failed iPhone checkpoint before starting the iPad
         if: ${{ !cancelled() && steps.iphone.outcome == 'failure' }}
         run: |
-          if [[ -f "$RUNNER_TEMP/iphone-tests.log" ]]; then
-            grep -E 'ReaderUITests.swift:[0-9]+:|Rime controls|Rime slow UI query|^ +t = |Test Case .*failed' "$RUNNER_TEMP/iphone-tests.log" \
-              | tail -80 > "$RUNNER_TEMP/iphone-checkpoint.txt" || true
+          checkpoint="$RUNNER_TEMP/iphone-checkpoint.txt"
+          for log in "$RUNNER_TEMP/iphone-startup.log" "$RUNNER_TEMP/iphone-tests.log"; do
+            if [[ -s "$log" ]]; then
+              grep -E 'ReaderUITests\.swift:[0-9]+:|Rime controls|Rime slow UI query|^ +t = |Test Case .*failed|RimeUITests-Runner .*failed to initialize for UI testing' "$log" \
+                | tail -80 >> "$checkpoint" || true
+            fi
+          done
+          if [[ ! -s "$checkpoint" ]]; then
+            echo 'No XCTest checkpoint. Check the iPhone step for build or simulator errors.' > "$checkpoint"
           fi
       - uses: actions/upload-artifact@v4
         if: ${{ !cancelled() && steps.iphone.outcome == 'failure' }}
