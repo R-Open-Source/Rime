@@ -5,7 +5,7 @@
 <key>CFBundleDisplayName</key><string>Rime</string>
 <key>CFBundleExecutable</key><string>Rime</string>
 <key>CFBundleIdentifier</key><string>io.github.ayasukaran.rread</string>
-<key>CFBundleVersion</key><string>8</string>
+<key>CFBundleVersion</key><string>9</string>
 <key>CFBundleShortVersionString</key><string>0.2.0</string>
 <key>CFBundleIconFile</key><string>Rime</string>
 <key>CFBundlePackageType</key><string>APPL</string>

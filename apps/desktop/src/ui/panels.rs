@@ -45,6 +45,7 @@ fn segments(p: Palette) -> Div {
 
 fn step(
     name: &'static str,
+    auto_margin: Option<bool>,
     value: String,
     lower: Action,
     higher: Action,
@@ -63,7 +64,20 @@ fn step(
         .w_full()
         .flex_none()
         .justify_between()
-        .child(label(name, 14., p.ink))
+        .child(row().gap(px(8.)).child(label(name, 14., p.ink)).when_some(
+            auto_margin,
+            |d, auto| {
+                d.child(
+                    afford("automatic-margin", Action::Tool(Tool::AutoMargin), cx)
+                        .h(px(26.))
+                        .px(px(7.))
+                        .rounded(px(6.))
+                        .when(auto, |d| d.bg(rgb(p.active)))
+                        .hover(move |d| d.bg(rgb(p.hover)))
+                        .child(label("自动", 12., p.accent)),
+                )
+            },
+        ))
         .child(
             row()
                 .p(px(2.))
@@ -445,9 +459,12 @@ impl Reader {
         let a = self.appearance;
         let margin = a.margin_for(self.available_width());
         let small = self.viewport.width < px(520.);
-        let right = if small { px(9.) } else { px(22.) };
-        let width = (self.viewport.width - right * 2.).min(px(348.));
-        let height = self.viewport.height - px(FOOTER_HEIGHT + 56.);
+        let inset = if small { px(9.) } else { px(22.) };
+        let width = (self.viewport.width - inset * 2.).min(px(348.));
+        let trigger = self.tools.format_bounds.get();
+        let right = (self.viewport.width - trigger.center().x - width * 0.5)
+            .clamp(inset, (self.viewport.width - width - inset).max(inset));
+        let height = self.viewport.height - px(FOOTER_HEIGHT + READER_HEADER_HEIGHT);
         let comic = self.reading.as_ref().is_some_and(|r| r.book.comic());
         let mut inner = col()
             .id("type-options")
@@ -529,6 +546,7 @@ impl Reader {
                 )
                 .child(step(
                     "字号",
+                    None,
                     format!("{}", a.font),
                     Action::Size(-1),
                     Action::Size(1),
@@ -537,6 +555,7 @@ impl Reader {
                 ))
                 .child(step(
                     "左右留白",
+                    Some(a.margin.is_none()),
                     format!("{margin:.0} px"),
                     Action::Tool(Tool::Margin(-8)),
                     Action::Tool(Tool::Margin(8)),
@@ -545,6 +564,7 @@ impl Reader {
                 ))
                 .child(step(
                     "行距",
+                    None,
                     format!("{:.2} 倍", a.spacing),
                     Action::Tool(Tool::Spacing(-0.1)),
                     Action::Tool(Tool::Spacing(0.1)),

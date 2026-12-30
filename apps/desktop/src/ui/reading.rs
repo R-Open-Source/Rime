@@ -1,11 +1,11 @@
 use super::*;
 use crate::tools::Overlay;
 
-struct FocusHint(Palette);
-impl Render for FocusHint {
+struct ReaderTip(&'static str, Palette);
+impl Render for ReaderTip {
     fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
-        label("专注阅读   Tab 切换 · Esc 退出", 12., self.0.window)
-            .bg(rgb(self.0.ink))
+        label(self.0, 12., self.1.window)
+            .bg(rgb(self.1.ink))
             .rounded_md()
             .px_3()
             .py_2()
@@ -13,44 +13,66 @@ impl Render for FocusHint {
     }
 }
 
+fn reader_inset(width: f32) -> f32 {
+    (appearance::Appearance::auto_margin(width) - 16.).max(10.)
+}
+
 impl Reader {
     fn reading_toolbar(&self, r: &Reading, p: Palette, cx: &mut Context<Self>) -> Div {
         let marked = r.marks.iter().any(|m| m.position == r.page.position);
         let tiny = self.viewport.width < px(480.);
+        let inset = reader_inset(f32::from(self.viewport.width));
         titlebar()
             .w_full()
-            .h(px(60.))
+            .h(px(READER_HEADER_HEIGHT))
             .flex_none()
-            .pl(px(MAC + if tiny { 4. } else { 16. }))
-            .pr(px(if tiny { 8. } else { 21. }))
-            .gap(px(if tiny { 2. } else { 6. }))
-            .child(tool("back", Action::Home, false, p, cx))
+            .pl(px(if cfg!(target_os = "macos") {
+                MAC + if tiny { 4. } else { 16. }
+            } else {
+                inset
+            }))
+            .pr(px(inset))
+            .gap(px(if tiny { 4. } else { 10. }))
+            .border_b_1()
+            .border_color(rgba((p.ink << 8) | 0x18))
             .child(
-                title(r.book.title.clone(), 14., p.ink)
+                tool("left", Action::Home, false, p, cx)
+                    .tooltip(move |_, cx| cx.new(|_| ReaderTip("返回书架", p)).into()),
+            )
+            .child(
+                label(r.book.title.clone(), if tiny { 14. } else { 15. }, p.ink)
+                    .font_weight(FontWeight::MEDIUM)
                     .min_w_0()
                     .flex_1()
-                    .truncate()
-                    .ml(px(if tiny { 1. } else { 6. })),
+                    .truncate(),
             )
-            .when(!r.book.comic(), |d| {
-                d.child(tool(
-                    "search",
-                    Action::Tool(Tool::Tab(Pane::Find)),
-                    self.panel_visible() && self.tools.pane == Pane::Find,
+            .child(
+                tool(
+                    if marked { "marked" } else { "bookmark" },
+                    Action::Mark,
+                    marked,
                     p,
                     cx,
-                ))
-            })
-            .child(tool(
-                if marked { "marked" } else { "bookmark" },
-                Action::Mark,
-                marked,
-                p,
-                cx,
-            ))
+                )
+                .tooltip(move |_, cx| {
+                    cx.new(|_| {
+                        ReaderTip(
+                            if marked {
+                                "移除书签   B"
+                            } else {
+                                "添加书签   B"
+                            },
+                            p,
+                        )
+                    })
+                    .into()
+                }),
+            )
             .child(
-                tool("focus", Action::FocusMode, false, p, cx)
-                    .tooltip(move |_, cx| cx.new(|_| FocusHint(p)).into()),
+                tool("focus", Action::FocusMode, false, p, cx).tooltip(move |_, cx| {
+                    cx.new(|_| ReaderTip("专注阅读   Tab 切换 · Esc 退出", p))
+                        .into()
+                }),
             )
     }
 
@@ -92,33 +114,44 @@ impl Reader {
             .map_or(r.page.position.part, |f| r.seek_part(f));
         let index = r.toc.index(part);
         let total = r.toc.items.len();
-        let tight = self.available_width() < 480.;
+        let width = self.available_width();
+        let compact = width < 560.;
         let dragging = self.tools.scrub.is_some();
-        let active = dragging || (self.panel_visible() && self.tools.pane == Pane::Contents);
+        let visible = |pane| self.panel_visible() && self.tools.pane == pane;
+        let toggle = |pane| {
+            Action::Tool(if visible(pane) {
+                Tool::ClosePanel
+            } else {
+                Tool::Tab(pane)
+            })
+        };
         let title_text = if comic {
             format!("第 {} / {} 页", index + 1, total)
-        } else if tight {
+        } else if compact {
             r.toc.caption(part)
         } else {
             r.toc.name(index).to_owned()
         };
-        let chapter = afford("chapter-list", Action::Panel, cx)
-            .h(px(32.))
-            .min_w_0()
-            .gap(px(6.))
-            .rounded_md()
-            .px(px(6.))
-            .when(active, |d| d.bg(rgb(p.active)))
-            .hover(move |d| d.bg(rgb(p.hover)))
-            .child(glyph(
-                "contents",
-                17.,
-                if active { p.accent } else { p.muted },
-            ))
+        // Put chapter and progress together so neither can displace a toolbar item.
+        let tint = if dragging { p.accent } else { p.muted };
+        let caption = row()
+            .w_full()
+            .h(px(18.))
+            .flex_none()
+            .justify_center()
             .child(
-                label(title_text, 13., if active { p.accent } else { p.ink })
-                    .truncate()
-                    .min_w_0(),
+                afford("chapter-caption", Action::Panel, cx)
+                    .max_w(relative(0.84))
+                    .min_w_0()
+                    .h_full()
+                    .gap(px(7.))
+                    .rounded(px(5.))
+                    .px(px(6.))
+                    .hover(move |d| d.bg(rgb(p.hover)))
+                    .tooltip(move |_, cx| cx.new(|_| ReaderTip("目录与书签   T", p)).into())
+                    .child(label(title_text, 11., tint).min_w_0().truncate())
+                    .child(label("·", 11., p.faint).flex_none())
+                    .child(label(format!("{:.0}%", 100. * fraction), 11., tint).flex_none()),
             );
         let prev_next = |forward: bool, cx: &mut Context<Self>| {
             let forward_action = forward ^ (comic && self.appearance.rtl);
@@ -156,9 +189,9 @@ impl Reader {
         // Scrubbing previews the destination without loading or saving interim pages.
         let track = row()
             .id("book-progress")
-            .h(px(24.))
-            .w_full()
-            .flex_none()
+            .h(px(30.))
+            .min_w_0()
+            .flex_1()
             .relative()
             .cursor_pointer()
             .child(
@@ -180,7 +213,7 @@ impl Reader {
                 div()
                     .relative()
                     .w_full()
-                    .h(px(3.))
+                    .h(px(4.))
                     .rounded_full()
                     .bg(rgb(p.rule))
                     .child(
@@ -194,60 +227,116 @@ impl Reader {
                         div()
                             .absolute()
                             .left(relative(fraction))
-                            .top(px(if dragging { -5. } else { -3. }))
-                            .ml(px(if dragging { -6.5 } else { -4.5 }))
-                            .size(px(if dragging { 13. } else { 9. }))
+                            .top(px(if dragging { -5. } else { -3.5 }))
+                            .ml(px(if dragging { -7. } else { -5.5 }))
+                            .size(px(if dragging { 14. } else { 11. }))
                             .rounded_full()
                             .bg(rgb(p.accent)),
                     ),
             );
-        let open = matches!(self.tools.overlay, Some(Overlay::Format));
-        let controls = row()
+        let navigation = row()
+            .id("chapter-navigation")
             .w_full()
             .flex_none()
-            .h(px(34.))
-            .child(row().min_w_0().flex_1().child(chapter))
+            .h(px(30.))
+            .gap(px(if compact { 7. } else { 12. }))
             .child(prev_next(false, cx))
-            .child(
-                row()
-                    .justify_center()
-                    .flex_none()
-                    .w(px(if tight { 41. } else { 60. }))
-                    .child(label(
-                        format!("{:.0}%", 100. * fraction),
-                        12.,
-                        if dragging { p.accent } else { p.muted },
-                    )),
-            )
-            .child(prev_next(true, cx))
-            .child(
-                row()
-                    .flex_1()
-                    .min_w_0()
-                    .justify_end()
-                    .gap(px(if tight { 0. } else { 6. }))
-                    .child(
-                        afford("typography", Action::Tool(Tool::Format), cx)
-                            .h(px(32.))
-                            .w(px(39.))
-                            .justify_center()
-                            .rounded(px(8.))
-                            .flex_none()
-                            .when(open, |d| d.bg(rgb(p.active)))
-                            .hover(move |d| d.bg(rgb(p.hover)))
-                            .when(!comic, |d| {
-                                d.child(title("Aa", 16., if open { p.accent } else { p.ink }))
-                            })
-                            .when(comic, |d| d.child(glyph("expand", 18., p.muted))),
+            .child(track)
+            .child(prev_next(true, cx));
+        let control = |key: &'static str,
+                       name: &'static str,
+                       action: Action,
+                       selected: bool,
+                       cx: &mut Context<Self>| {
+            let color = if selected { p.accent } else { p.ink };
+            afford(key, action, cx)
+                .w(px(if compact { 40. } else { 76. }))
+                .h(px(34.))
+                .justify_center()
+                .flex_none()
+                .rounded(px(8.))
+                .px(px(8.))
+                .gap(px(7.))
+                .when(selected, |d| d.bg(rgb(p.active)))
+                .hover(move |d| d.bg(rgb(p.hover)))
+                .tooltip(move |_, cx| cx.new(|_| ReaderTip(name, p)).into())
+                .when(key == "type", |d| {
+                    d.child(
+                        label("Aa", 18., color)
+                            .font_weight(FontWeight::MEDIUM)
+                            .w(px(23.))
+                            .text_center(),
                     )
-                    .child(theme(self.appearance.night, p, cx)),
-            );
+                })
+                .when(key != "type", |d| d.child(glyph(key, 20., color)))
+                .when(!compact, |d| d.child(label(name, 13., color)))
+        };
+        let night = self.appearance.night;
+        let open = matches!(self.tools.overlay, Some(Overlay::Format));
+        let anchor = self.tools.format_bounds.clone();
+        let format = control(
+            if comic { "expand" } else { "type" },
+            if comic { "画面" } else { "排版" },
+            Action::Tool(Tool::Format),
+            open,
+            cx,
+        )
+        .relative()
+        .child(
+            canvas(|_, _, _| (), move |bounds, _, _, _| anchor.set(bounds))
+                .absolute()
+                .inset_0(),
+        );
+        let theme = control(
+            if night { "sun" } else { "moon" },
+            if night { "日间" } else { "夜间" },
+            Action::Night,
+            false,
+            cx,
+        );
+        let controls = row()
+            .id("reader-controls")
+            .w_full()
+            .flex_none()
+            .justify_between()
+            .h(px(34.))
+            .child(control(
+                "contents",
+                "目录",
+                Action::Panel,
+                visible(Pane::Contents),
+                cx,
+            ))
+            .when(!comic, |d| {
+                d.child(control(
+                    "note",
+                    "笔记",
+                    toggle(Pane::Notes),
+                    visible(Pane::Notes),
+                    cx,
+                ))
+            })
+            .child(theme)
+            .child(format)
+            .when(!comic, |d| {
+                d.child(control(
+                    "search",
+                    "搜索",
+                    toggle(Pane::Find),
+                    visible(Pane::Find),
+                    cx,
+                ))
+            });
         col()
             .w_full()
             .h(px(FOOTER_HEIGHT))
+            .border_t_1()
+            .border_color(rgba((p.ink << 8) | 0x18))
             .flex_none()
-            .px(px(if tight { 12. } else { 28. }))
-            .child(track)
+            .px(px(reader_inset(width)))
+            .pt(px(3.))
+            .child(caption)
+            .child(navigation)
             .child(controls)
     }
 
@@ -276,7 +365,7 @@ impl Reader {
             view = view.child(
                 col()
                     .flex_none()
-                    .h(px(60. * bars))
+                    .h(px(READER_HEADER_HEIGHT * bars))
                     .w_full()
                     .justify_end()
                     .overflow_hidden()

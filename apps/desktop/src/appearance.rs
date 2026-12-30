@@ -70,12 +70,24 @@ impl Appearance {
         prefs
     }
 
+    /// Only the gutters are bounded. All remaining width belongs to the text.
+    pub fn auto_margin(available: f32) -> f32 {
+        (available * 0.06).round().clamp(14., 56.)
+    }
+
     pub fn margin_for(&self, available: f32) -> f32 {
-        let auto = ((available - 762.) * 0.5).max((available * 0.06).clamp(14., 42.));
         self.margin
-            .map_or(auto, f32::from)
-            .round()
-            .clamp(6., (available * 0.5 - 84.).max(6.))
+            .map_or_else(|| Self::auto_margin(available), f32::from)
+            .clamp(6., Self::max_margin(available))
+    }
+
+    pub fn text_width(&self, available: f32) -> f32 {
+        (available - 2. * self.margin_for(available)).max(120.)
+    }
+
+    pub fn max_margin(available: f32) -> f32 {
+        // Leave room for the text when a manually configured window shrinks.
+        (available * 0.5 - 84.).floor().max(6.)
     }
 
     pub fn font_family(&self) -> &'static str {
@@ -114,4 +126,25 @@ fn keeps_settings_local_and_loads_old_or_damaged_files_safely() -> Result<()> {
     std::fs::write(&path, "incomplete")?;
     assert_eq!(Appearance::load(dir.path()), Appearance::default());
     Ok(())
+}
+
+#[test]
+fn text_follows_available_width_and_respects_manual_gutters() {
+    let mut prefs = Appearance::default();
+    for (available, margin) in [
+        (320., 19.),
+        (720., 43.),
+        (1204., 56.),
+        (1444., 56.),
+        (2560., 56.),
+    ] {
+        assert_eq!(prefs.margin_for(available), margin);
+        assert!(available - margin * 2. >= available * 0.875);
+    }
+    prefs.margin = Some(112);
+    assert_eq!(prefs.margin_for(1444.), 112.);
+    assert_eq!(prefs.margin_for(320.), 76.);
+    assert_eq!(prefs.margin_for(1444.), 112.);
+    prefs.margin = None;
+    assert_eq!(prefs.margin_for(1444.), 56.);
 }

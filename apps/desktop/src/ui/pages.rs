@@ -95,7 +95,7 @@ impl PageStyle {
                 .w(self.width)
                 .pl(line.indent)
                 .font(self.font.clone())
-                .text_color(rgb(p.ink))
+                .text_color(rgb(if line.heading { p.ink } else { p.body }))
                 .whitespace_nowrap()
                 .text_size(line.font_size(self.size))
                 .when(line.heading, |d| d.font_weight(FontWeight::SEMIBOLD))

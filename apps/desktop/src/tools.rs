@@ -57,6 +57,7 @@ pub(crate) enum Tool {
     Seek(f32),
     Spacing(f32),
     Margin(i32),
+    AutoMargin,
     Face(Face),
     Page(Turn),
     Indent,
@@ -83,6 +84,7 @@ pub(crate) struct ReaderTools {
     pub last_gesture: Option<std::time::Instant>,
     pub scrub: Option<f32>,
     pub progress_bounds: std::rc::Rc<std::cell::Cell<Bounds<Pixels>>>,
+    pub format_bounds: std::rc::Rc<std::cell::Cell<Bounds<Pixels>>>,
     search_task: Option<Task<()>>,
 }
 
@@ -525,11 +527,13 @@ impl Reader {
                     ));
                 }
             }
+            Tool::AutoMargin => self.appearance.margin = None,
             Tool::Margin(delta) => {
                 let width = self.available_width();
                 self.appearance.margin = Some(
                     (self.appearance.margin_for(width) + delta as f32)
-                        .clamp(6., (width * 0.5 - 84.).max(6.)) as u16,
+                        .clamp(6., appearance::Appearance::max_margin(width))
+                        as u16,
                 );
             }
             Tool::Indent => self.appearance.indent = !self.appearance.indent,

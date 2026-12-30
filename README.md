@@ -13,7 +13,7 @@
 
 ![Rime 桌面书架，左侧为资料库与最近阅读，主区直接显示书籍和进度](docs/previews/shelf.png)
 
-[夜间阅读预览](docs/previews/contents-dark.png) · [选区工具](docs/previews/copy-menu.png) · [调整排版](docs/previews/format.png) · [窄窗口](docs/previews/narrow-night.png) · [专注阅读](docs/previews/focus.png) · [客户端构建](docs/clients.md) · [自托管同步](#自托管同步) · [App Store 准备](docs/app-store.md) · [客户端更新](docs/updates.md) · [开发计划](ROADMAP.md)
+[宽屏夜读](docs/previews/wide-night.png) · [日间阅读](docs/previews/wide-day.png) · [目录与书签](docs/previews/contents-dark.png) · [选区工具](docs/previews/copy-menu.png) · [调整排版](docs/previews/format.png) · [窄窗口](docs/previews/narrow-night.png) · [专注阅读](docs/previews/focus.png) · [客户端构建](docs/clients.md) · [自托管同步](#自托管同步) · [App Store 准备](docs/app-store.md) · [客户端更新](docs/updates.md) · [开发计划](ROADMAP.md)
 
 ## 开发预览版
 
@@ -59,13 +59,15 @@ cargo run --locked -p rime                        # Online
 | 专注阅读 | 按 Tab、点顶栏最右侧的四角按钮、点小说空白处或单击漫画。按 Tab 或 Esc 恢复界面 |
 | 连续阅读小说 | 鼠标滚轮或触控板上下滑动，↑ ↓ 逐行滚动 |
 | 上一屏、下一屏 | ← → 或 Page Up、Page Down，空格向下翻屏 |
-| 跳转进度 | 点击或拖动底栏第一行，松开跳转。拖动时按 Esc 取消 |
-| 目录与书签列表 | T 或点底栏左边的章节名，中央两个箭头可切换章节 |
+| 跳转进度 | 点击或拖动底部进度条，松开跳转。拖动时按 Esc 取消 |
+| 目录与书签列表 | T、点底栏「目录」或进度条上方的章节名。进度条两端的箭头可切换章节 |
 | 添加或移除书签 | B |
 | 日间与夜间切换 | N |
 | 逐层返回 | Esc 先收起选区菜单或退出专注阅读，再依次取消选区、收起目录、返回书架 |
 
-桌面窗口最小可缩至 320 × 360，窄窗口会把侧栏改为浮动抽屉。底栏上方是独立的进度条，下方从左到右依次是目录和章节名、上一章和下一章、排版、日夜模式。顶栏保留搜索、书签和专注阅读。
+小说正文随窗口宽度和目录开合重新换行。自动模式下，两侧各留约 6% 的空白，每侧最多 56 像素。手动调过边距后，点 **Aa → 左右留白 → 自动** 即可恢复，字号和行距保持原值。
+
+桌面窗口最小可缩至 320 × 360，窄窗口会把侧栏改为浮动抽屉。顶栏提供返回书架、书名、书签和专注阅读。章节和百分比以小字居中显示在进度条上方。小说的底栏从左到右是目录、笔记、日夜模式、排版和搜索。窄窗口会收起按钮文字，把指针移到图标上可查看名称。
 
 小说的 **Aa** 面板可选宋体、黑体或楷体，调节字号、左右留白、行距、首行缩进和段落间距。字体随系统安装情况回退。翻页方式可选连续滚动、上下翻页、左右翻页。后两种支持滚轮、方向键及点击两侧空白。漫画可调节整页、适宽和翻页方向。外观设置仅保存在本机。
 

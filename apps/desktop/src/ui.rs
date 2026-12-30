@@ -11,13 +11,15 @@ mod reading;
 mod shelf;
 mod update;
 
-pub(super) const FOOTER_HEIGHT: f32 = 66.;
+pub(super) const READER_HEADER_HEIGHT: f32 = 56.;
+pub(super) const FOOTER_HEIGHT: f32 = 90.;
 const SIDE: f32 = 214.;
 const MAC: f32 = if cfg!(target_os = "macos") { 88. } else { 0. };
 #[derive(Copy, Clone)]
 struct Palette {
     window: u32,
     paper: u32,
+    body: u32,
     nav_top: u32,
     nav_bottom: u32,
     ink: u32,
@@ -33,6 +35,7 @@ struct Palette {
 const DAY: Palette = Palette {
     window: 0xfcfdff,
     paper: 0xfbfaf7,
+    body: 0x202433,
     nav_top: 0xdceafb,
     nav_bottom: 0xebe5f9,
     ink: 0x202433,
@@ -47,7 +50,8 @@ const DAY: Palette = Palette {
 };
 const NIGHT: Palette = Palette {
     window: 0x1c1e25,
-    paper: 0x1d2025,
+    paper: 0x111214,
+    body: 0xc8c9ce,
     nav_top: 0x1b2a42,
     nav_bottom: 0x292137,
     ink: 0xf1f2fa,
@@ -196,7 +200,16 @@ impl Render for Reader {
         for image in self.stale.drain(..) {
             let _ = w.drop_image(image);
         }
-        let p = if self.appearance.night { NIGHT } else { DAY };
+        let p = match (self.appearance.night, self.reading.is_some()) {
+            (true, true) => Palette {
+                ink: 0xe9e9ec,
+                muted: 0xb9bcc5,
+                rule: 0x303135,
+                ..NIGHT
+            },
+            (true, false) => NIGHT,
+            (false, _) => DAY,
+        };
         if self.reading.is_none() {
             self.set_immersive(false, w);
         }
@@ -421,7 +434,11 @@ impl Render for Reader {
                 root.child(
                     row()
                         .absolute()
-                        .bottom(px(18.))
+                        .bottom(px(if self.reading.is_some() {
+                            FOOTER_HEIGHT + 8.
+                        } else {
+                            18.
+                        }))
                         .left(px(22.))
                         .right(px(22.))
                         .justify_center()
