@@ -27,10 +27,13 @@ else:
     sys.exit(f"No matching {sys.argv[1]} simulator for iOS {required}")
 ' "$model")
 base="$RUNNER_TEMP/$model"
-xcrun simctl boot "$sim"
-trap 'xcrun simctl shutdown "$sim" || true' EXIT
-xcrun simctl bootstatus "$sim" -b
-xcrun simctl status_bar "$sim" override --time 9:41 --batteryState charged --batteryLevel 100
+boot_simulator() {
+    xcrun simctl boot "$sim"
+    trap 'xcrun simctl shutdown "$sim" || true' EXIT
+    xcrun simctl bootstatus "$sim" -b
+    xcrun simctl status_bar "$sim" override --time 9:41 --batteryState charged --batteryLevel 100
+}
+boot_simulator
 args=(-project apps/ios/Rime.xcodeproj -scheme Rime -destination "platform=iOS Simulator,id=$sim"
     -configuration Debug -parallel-testing-enabled NO -derivedDataPath "$RUNNER_TEMP/ios-simulator"
     ONLY_ACTIVE_ARCH=YES)
@@ -42,14 +45,28 @@ previous=$((current-1))
 (( previous > 0 ))
 # Keep CI logs small but retain the failed XCTest operation and control list.
 # Full xcresult bundles stay on the disposable runner.
-if ! xcodebuild "${args[@]}" CURRENT_PROJECT_VERSION="$previous" -resultBundlePath "$base.xcresult" test >"$base-tests.log" 2>&1; then
+for attempt in 1 2; do
+    if xcodebuild "${args[@]}" CURRENT_PROJECT_VERSION="$previous" -resultBundlePath "$base.xcresult" test >"$base-tests.log" 2>&1; then
+        break
+    fi
+    # Only retry an XCTest accessibility startup failure before any test starts.
+    if [[ $attempt == 1 ]] &&
+        grep -Eq 'RimeUITests-Runner .*failed to initialize for UI testing.*(Timed out while loading Accessibility|Timed out waiting for AX loaded notification)' "$base-tests.log" &&
+        ! grep -Eq 'Test Case |ReaderUITests\.swift:[0-9]+:|XCTAssert|BUILD FAILED' "$base-tests.log"; then
+        echo "::warning::$model XCTest accessibility service did not initialize before testing. Restarting the simulator once."
+        mv "$base-tests.log" "$base-startup.log"
+        if [[ -d "$base.xcresult" ]]; then mv "$base.xcresult" "$base-startup.xcresult"; fi
+        xcrun simctl shutdown "$sim"
+        boot_simulator
+        continue
+    fi
     grep -E 'ReaderUITests\.swift:[0-9]+:|Rime controls|Rime slow UI query|error:|Failed to get matching snapshots' "$base-tests.log" | tail -25 || true
     tail -120 "$base-tests.log"
     if [[ -d "$base.xcresult" ]]; then
         xcrun xcresulttool get test-results summary --path "$base.xcresult" || true
     fi
     exit 1
-fi
+done
 grep -E 'Test Case .*passed|TEST SUCCEEDED|Rime slow UI query' "$base-tests.log" || true
 xcrun xcresulttool export attachments --path "$base.xcresult" --output-path "$base-attachments"
 python3 scripts/ios-check.py screens "$base-attachments" "$RUNNER_TEMP/store-screens" "$model"

@@ -20,6 +20,8 @@ mkdir -p dist
 
 [手动验证任务](../.github/workflows/ios.yml)使用两个独立模拟器。测试程序导入三份原创测试文稿，再进入章节、添加书签、退出重开并安装下一构建。核对数据库、正文位置、书签和所有原件的 SHA-256。文稿由测试目标提供。上架截图来自阅读器的真实界面。
 
+如果 XCTest 在任何用例开始前因系统辅助功能初始化超时而失败，任务将保留首次错误日志，重启同一台临时模拟器并再尝试一次。用例开始后的超时、断言、编译或数据检查失败都会直接报错。
+
 模拟器默认选择机器上最新的可用 iOS。兼容性复测可选 `macos-15-intel` 和 `simulator_runtime=18`。设备归档仍用 iOS 26 SDK。指定的模拟器缺失时任务会报错，避免悄悄切换到其他系统。
 
 界面测试关闭系统自动录屏，仅使用测试用例主动生成的三张截图。两个版本的截图产物分别为 `Rime-screens-online` 和 `Rime-screens-offline`，每份分为 iphone 和 ipad 两个目录，均含 shelf、reading、contents 三张 JPEG。按[截图规格](https://developer.apple.com/help/app-store-connect/reference/app-information/screenshot-specifications/)复核截图与提交版本一致，无私人文件、网址或测试状态提示。不得暗示图中的文稿会随应用提供。
