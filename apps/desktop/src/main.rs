@@ -297,8 +297,7 @@ impl Reader {
 
     fn layout(&self, window: &Window) -> Layout {
         let sz = window.viewport_size();
-        let width =
-            (f32::from(sz.width) - 116. - if self.docked() { 240. } else { 0. }).clamp(120., 780.);
+        let width = self.appearance.text_width(self.available_width());
         Layout {
             columns: (width / (self.appearance.font as f32 * 0.56)).floor() as usize,
             rows: ((f32::from(sz.height) - 242.)

@@ -181,6 +181,7 @@ pub(super) fn run(dest: Option<PathBuf>) -> Result<()> {
         }
     }
     check_updates(&mut cx, tmp.path(), dest.as_deref())?;
+    reading::wide(&mut cx, tmp.path(), dest.as_deref())?;
     reading::check(&mut cx, tmp.path(), dest.as_deref())?;
     reading::narrow(&mut cx, tmp.path(), dest.as_deref())?;
     check_scrolling(&mut cx, window, &mut db, tmp.path(), dest.as_deref())

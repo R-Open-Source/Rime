@@ -359,9 +359,9 @@ impl Reader {
         if self.motion.shift == 0. {
             flow.outgoing = None;
         }
-        // Hidden controls leave 24 px on either side. Shown controls leave
-        // a 60 px titlebar and 16 px of space above the first line.
-        let chrome = 48. + (60. + 16. + ui::FOOTER_HEIGHT - 48.) * self.motion.bars();
+        // Match the animated header, footer and vertical padding in reader_ui.
+        let chrome =
+            48. + (ui::READER_HEADER_HEIGHT + 16. + ui::FOOTER_HEIGHT - 48.) * self.motion.bars();
         let viewport = (w.viewport_size().height - px(chrome)).max(px(1.));
         if flow.height_hint != viewport
             && !flow.rows.is_empty()
@@ -376,7 +376,7 @@ impl Reader {
         let anchor = r.page.position;
         let font_size = self.appearance.font;
         let height = px((font_size as f32 * self.appearance.spacing).round());
-        let width = px((available - 2. * self.appearance.margin_for(available)).max(120.));
+        let width = px(self.appearance.text_width(available));
         let style = (
             self.appearance.face,
             self.appearance.indent,
