@@ -9,6 +9,7 @@ use std::{
     path::{Path, PathBuf},
 };
 use uuid::Uuid;
+use zeroize::Zeroizing;
 
 pub trait Vault: Send + Sync {
     fn read(&self, key: &str) -> Result<Vec<u8>>;
@@ -19,6 +20,8 @@ pub trait Vault: Send + Sync {
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Record {
+    target: Endpoint,
+    tcp_only: bool,
     issuer: String,
     client: String,
     name: String,
@@ -73,7 +76,7 @@ impl Binding {
         Ok(())
     }
     fn write(&self) -> Result<()> {
-        let bytes = serde_json::to_vec(&self.record)?;
+        let bytes = Zeroizing::new(serde_json::to_vec(&self.record)?);
         self.vault
             .write(&self.key, &bytes)
             .map_err(|_| anyhow::anyhow!("系统凭据库不可用，无法保持登录"))?;
@@ -96,7 +99,7 @@ impl Binding {
         let (_, owner) =
             session
                 .runtime
-                .block_on(discover(&session.client, tokens, &self.record.issuer))?;
+                .block_on(discover(session.client()?, tokens, &self.record.issuer))?;
         ensure!(
             self.record.partition == owner,
             "Reign 账号或空间已变化，已停止同步"
@@ -118,6 +121,10 @@ impl SyncConfig {
             .lock()
             .map_err(|_| anyhow::anyhow!("登录状态不可用"))?;
         let login = state.as_mut().context("请重新登录 Reign")?;
+        ensure!(
+            login.tokens.refresh_token().is_some(),
+            "需要退出账号后勾选「保持登录」并重新授权"
+        );
         if let Some(saved) = &mut login.saved {
             let prior = saved.record.enabled;
             saved.record.enabled = enabled;
@@ -128,13 +135,23 @@ impl SyncConfig {
             return Ok(());
         }
         let lock = Binding::lock(root)?;
-        ensure!(marker(root)?.is_none(), "本机已有其他登录，请先退出");
+        if let Some(existing) = marker(root)? {
+            // If a backup restored only the UUID or the key was lost, a new
+            // explicit sign-in may replace that dangling reference. Leave it
+            // intact until the new vault entry has actually been saved.
+            ensure!(
+                Uuid::parse_str(&existing).is_ok() && vault.read(&existing).is_err(),
+                "本机已有其他登录，请先退出"
+            );
+        }
         let saved = Binding {
             root: root.to_owned(),
             key: Uuid::new_v4().to_string(),
             vault,
             _lock: lock,
             record: Record {
+                target: self.inner.target.clone(),
+                tcp_only: self.inner.tcp_only,
                 issuer: self.issuer.clone(),
                 client: self.inner.client_id.clone(),
                 name: self.name.clone(),
@@ -165,24 +182,56 @@ impl SyncConfig {
         };
         let lock = Binding::lock(root)?;
         ensure!(marker(root)?.as_ref() == Some(&key), "登录状态已变化");
+        // Reading a locked keychain can fail temporarily. Keep the reference
+        // intact and let a later launch retry without losing the user's grant.
+        let read = if Uuid::parse_str(&key).is_ok() {
+            Some(Zeroizing::new(vault.read(&key).map_err(|_| {
+                anyhow::anyhow!("无法读取系统凭据，请解锁后重新打开 Rime，或重新登录")
+            })?))
+        } else {
+            None
+        };
+        let original_key = key.clone();
         let result = (|| -> Result<_> {
             if let Some(id) = key.strip_prefix("rotating:") {
-                if Uuid::parse_str(id).is_ok() {
+                if Uuid::parse_str(id).is_ok()
+                    && let Ok(data) = vault.read(id)
+                    && let Ok(account) = serde_json::from_slice::<Record>(&Zeroizing::new(data))
+                    && account.client == client_id
+                {
                     let _ = vault.delete(id);
                 }
                 anyhow::bail!("上次刷新登录时中断，请重新登录 Reign");
             }
-            ensure!(Uuid::parse_str(&key).is_ok(), "无效的账号引用");
-            let bytes = vault
-                .read(&key)
-                .map_err(|_| anyhow::anyhow!("无法读取系统凭据，请重新登录 Reign"))?;
-            let record: Record = serde_json::from_slice(&bytes)
-                .map_err(|_| anyhow::anyhow!("凭据无效，请重新登录 Reign"))?;
+            let bytes = read.context("无效的账号引用")?;
+            let record: Record = serde_json::from_slice(&bytes).map_err(|_| {
+                // A pre-v3 browser token has no verified Route trust anchor.
+                // Never replay it against a newly supplied address.
+                // A modified database marker must never erase a device key.
+                if let Ok(value) = serde_json::from_slice::<serde_json::Value>(&bytes)
+                    && value.get("target").is_none()
+                    && value.get("tokens").is_some()
+                    && value["client"] == client_id
+                {
+                    let _ = vault.delete(&key);
+                }
+                anyhow::anyhow!("旧授权无法用于 Route，请核对指纹后重新登录 Reign")
+            })?;
             ensure!(
                 record.client == client_id && rime_protocol::valid_id(&record.partition),
                 "本机凭据与应用不匹配"
             );
-            let client = ReignClient::new(&record.issuer, client_id)?;
+            ensure!(
+                record.tokens.refresh_token().is_some(),
+                "上次授权无法续期，请重新登录"
+            );
+            let target = record.target.clone();
+            let tcp_only = record.tcp_only;
+            let pairing =
+                matches!(target, Endpoint::Paired { .. }).then(|| (root.to_owned(), vault.clone()));
+            if let Endpoint::Direct(ref server) = target {
+                NativeClient::new(server.clone(), client_id)?;
+            }
             let runtime = tokio::runtime::Builder::new_current_thread()
                 .enable_all()
                 .build()?;
@@ -209,7 +258,10 @@ impl SyncConfig {
                     partition,
                     inner: Arc::new(Session {
                         client_id: client_id.to_owned(),
-                        client,
+                        client: OnceLock::new(),
+                        target,
+                        tcp_only,
+                        pairing,
                         runtime,
                         credentials: Mutex::new(Some(credentials)),
                     }),
@@ -218,9 +270,10 @@ impl SyncConfig {
             )))
         })();
         if result.is_err() {
-            Library::open(root)?
-                .db
-                .execute("DELETE FROM settings WHERE key=?", [MARKER])?;
+            Library::open(root)?.db.execute(
+                "DELETE FROM settings WHERE key=? AND val=?",
+                [MARKER, &original_key],
+            )?;
         }
         result
     }

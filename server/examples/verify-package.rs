@@ -3,6 +3,12 @@
 use anyhow::{Context, Result, ensure};
 use std::{env, fs};
 
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Registrations {
+    clients: Vec<reign_package::Client>,
+}
+
 fn main() -> Result<()> {
     let mut args = env::args().skip(1);
     let platform = args.next().context("expected platform")?;
@@ -11,7 +17,7 @@ fn main() -> Result<()> {
     let key = include_str!("../publisher.pub").trim().to_owned();
     let package = reign_package::unpack(&data, &[key])?;
     let info = &package.info;
-    let clients: toml::Value = toml::from_str(include_str!("../clients.toml"))?;
+    let clients: Registrations = toml::from_str(include_str!("../clients.toml"))?;
     ensure!(
         info.id() == "rime" && info.platform == platform,
         "Wrong service or architecture"
@@ -22,8 +28,8 @@ fn main() -> Result<()> {
     );
     ensure!(
         info.manifest_sha256 == reign_package::hash(include_bytes!("../service.toml"))
-            && serde_json::to_value(&info.clients)? == serde_json::to_value(&clients["clients"])?,
-        "Service or OAuth client manifest mismatch"
+            && info.clients == clients.clients,
+        "Service or native client manifest mismatch"
     );
     if let Some(binary) = args.next() {
         ensure!(

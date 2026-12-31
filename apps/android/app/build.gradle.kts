@@ -11,8 +11,8 @@ android {
         applicationId = namespace
         minSdk = 28
         targetSdk = 35
-        versionCode = 8
-        versionName = "0.2.0"
+        versionCode = 10
+        versionName = "0.3.0"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         ndk { abiFilters.add(System.getenv("RIME_ANDROID_TEST_ABI") ?: "arm64-v8a") }
     }
@@ -45,6 +45,9 @@ android {
 }
 
 dependencies {
+    // Embedded, on-device QR reader. Keep the camera out of Offline and PICO.
+    add("onlineImplementation", "com.journeyapps:zxing-android-embedded:4.3.0")
+    add("onlineImplementation", "com.google.zxing:core:3.5.4")
     implementation(platform("androidx.compose:compose-bom:2025.05.01"))
     implementation("androidx.activity:activity-compose:1.10.1")
     implementation("androidx.lifecycle:lifecycle-runtime-compose:2.8.7")

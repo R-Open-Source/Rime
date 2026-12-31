@@ -1,27 +1,23 @@
 [[clients]]
 id = "rime-desktop"
 name = "Rime 桌面端"
-redirect_uris = ["http://127.0.0.1/auth/callback", "http://[::1]/auth/callback"]
-device_flow = true
+native_login = true
 scopes = ["profile", "offline_access", "rime:read", "rime:write"]
 
 [[clients]]
 id = "rime-android"
 name = "Rime Android"
-redirect_uris = ["http://127.0.0.1/auth/callback", "http://[::1]/auth/callback"]
-device_flow = true
+native_login = true
 scopes = ["profile", "offline_access", "rime:read", "rime:write"]
 
 [[clients]]
 id = "rime-ios"
 name = "Rime iOS 与 iPadOS"
-redirect_uris = ["http://127.0.0.1/auth/callback", "http://[::1]/auth/callback"]
-device_flow = true
+native_login = true
 scopes = ["profile", "offline_access", "rime:read", "rime:write"]
 
 [[clients]]
 id = "rime-pico"
 name = "Rime PICO Space Pro"
-redirect_uris = ["http://127.0.0.1/auth/callback", "http://[::1]/auth/callback"]
-device_flow = true
+native_login = true
 scopes = ["profile", "offline_access", "rime:read", "rime:write"]

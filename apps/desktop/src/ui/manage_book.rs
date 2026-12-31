@@ -73,15 +73,20 @@ impl Reader {
         p: Palette,
         cx: &mut Context<Self>,
     ) -> Stateful<Div> {
-        let selection = field.selection();
-        let cursor = field.cursor;
-        let composing = field.composition.clone();
-        let value = field.value.clone();
+        let display =
+            |r: std::ops::Range<usize>| field.displayed_byte(r.start)..field.displayed_byte(r.end);
+        let selection = display(field.selection());
+        let cursor = field.displayed_byte(field.cursor);
+        let composing = field.composition.clone().map(display);
+        let value = field.display();
+        #[cfg(feature = "online")]
+        let login = field.login;
+        let active = field.editing || !self.account_open();
         let geometry = field.geometry.clone();
         let focus = self.focus.clone();
         let entity = cx.entity();
         let id = if self.account_open() {
-            "issuer-input"
+            hint
         } else if self.renaming() {
             "rename-input"
         } else {
@@ -97,7 +102,11 @@ impl Reader {
             .cursor(CursorStyle::IBeam)
             .on_mouse_down(
                 MouseButton::Left,
-                cx.listener(|s, e: &MouseDownEvent, window, cx| {
+                cx.listener(move |s, e: &MouseDownEvent, window, cx| {
+                    #[cfg(feature = "online")]
+                    if let Some(field) = login {
+                        s.sync.focus(field);
+                    }
                     let field = s.field_mut();
                     if !field.composing() {
                         if e.click_count >= 2 {
@@ -134,7 +143,13 @@ impl Reader {
                 canvas(
                     |_, _, _| (),
                     move |bounds, _, window, cx| {
-                        window.handle_input(&focus, ElementInputHandler::new(bounds, entity), cx);
+                        if active {
+                            window.handle_input(
+                                &focus,
+                                ElementInputHandler::new(bounds, entity),
+                                cx,
+                            );
+                        }
                         let run = TextRun {
                             len: value.len(),
                             font: window.text_style().font(),
@@ -165,7 +180,7 @@ impl Reader {
                                 .max(px(0.))
                         };
                         let origin = point(bounds.left() - left, bounds.center().y - height * 0.5);
-                        if !selection.is_empty() {
+                        if active && !selection.is_empty() {
                             let first = origin.x + line.x_for_index(selection.start);
                             let last = origin.x + line.x_for_index(selection.end);
                             window.paint_quad(fill(
@@ -188,7 +203,7 @@ impl Reader {
                                 rgb(p.accent),
                             ));
                         }
-                        if selection.is_empty() && focus.is_focused(window) {
+                        if active && selection.is_empty() && focus.is_focused(window) {
                             window.paint_quad(fill(
                                 Bounds::new(
                                     point(origin.x + x, origin.y + px(1.)),

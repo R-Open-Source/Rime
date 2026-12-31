@@ -1,10 +1,12 @@
 # Rime 与 Reign 的同步接口
 
-[服务清单](../server/service.toml)使用 Reign 原生服务规范 v2。Route 线协议和 Rime 的 API 主版本都为 1。以下是 Online 客户端与受管服务之间的约定，数据结构见 [rime-protocol](../crates/protocol/src/lib.rs) 和 [Route 消息](../crates/protocol/src/reign.rs)。
+[服务清单](../server/service.toml)使用 Reign 原生服务规范 v3。Route 线协议和 Rime 的 API 主版本都为 1。以下是 Online 客户端与受管服务之间的约定，数据结构见 [rime-protocol](../crates/protocol/src/lib.rs) 和 [Route 消息](../crates/protocol/src/reign.rs)。
 
 ## 登录与授权
 
-[客户端清单](../server/clients.toml)注册 `rime-desktop`、`rime-ios`、`rime-android`、`rime-pico` 四个公开客户端。请求 `profile offline_access rime:read rime:write`。系统浏览器走授权码与 PKCE S256，回调为回环 IP 的临时端口和 `/auth/callback` 路径。PICO 使用设备码。登录完成后用 `core/1` 中的 `identity.get`、`services.list`、`spaces.list` 核对身份、服务和个人空间。只登录不传书。开启同步前界面应显示账号和整库合并的范围。
+[客户端清单](../server/clients.toml)为 `rime-desktop`、`rime-ios`、`rime-android`、`rime-pico` 分别开启 `native_login`。四端均使用 [Route 原生登录](https://github.com/R-Open-Source/Reign/blob/v0.5.1-pre.1/docs/native-login.md)。扫码与粘贴共用 SDK 的 `ConnectionLink`，通用码展开为直连目标，设备专属码转换成格式 1 的配对文件，均需确认目标与指纹。裸地址直连需要独立提供并校验根指纹。设备配对用设备私钥打开邀请，固定配对指纹和永久 ID。在线目录下每次新建连接会校验并持久化版本，拒绝回退、同版本冲突及绕过目录的地址替换。
+
+获取授权页时请求 `profile rime:read rime:write`，仅在勾选保持登录时额外请求 `offline_access`。确认与取消都会消耗当前登录请求。通过 `core/1` 的 `identity.get`、`services.list` 和 `spaces.list` 核对签发者、可用服务、操作及个人空间。只登录不传书。续期由单个任务完成。遇到响应不明确的刷新不得复用旧凭据。
 
 业务请求发给 `rime/1`，模式为 `unary`，保护为 `transport`，最长 60 秒。Reign 网关将本次身份和唯一操作权限放入服务上下文。服务端核对应用、客户端、操作、权限、版本、编码及保护级别。隔离键为 `SHA-256(JSON([issuer, sub, space_id]))`，使用无空白 UTF-8 编码和小写十六进制。账号、命名空间、权限和服务端文件路径不能由业务请求指定。
 

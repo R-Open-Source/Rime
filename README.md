@@ -30,7 +30,7 @@
 | Android | 手机和 PICO 生成独立的 ARM64 安装包。Android 模拟器验证导入、跳章、书签和界面重建 |
 | PICO Space Pro | 已在 PICO 模拟器启动默认空间大屏。沉浸入口和退出逻辑已实现，真机视觉、输入与性能待验证 |
 
-客户端共用 Rust 核心，SQLite 存放本机索引和离线进度。Online 使用 Reign 账号、Route 连接和独立的签名服务包。[Reign 0.4.0-pre.1](https://github.com/R-Open-Source/Reign/releases/tag/v0.4.0-pre.1) 管理服务端 SQLite、原件、审计与备份。无需 NAS、单独的数据库容器或业务端口。
+客户端共用 Rust 核心，SQLite 保存本机索引和离线进度。Online 通过 Route 登录，使用 [Reign 0.5.1-pre.1](https://github.com/R-Open-Source/Reign/releases/tag/v0.5.1-pre.1) 的受管 PostgreSQL 和 S3 同步个人书库。管理员在服务中心安装签名包，读者无需安装 Portal。
 
 ## 本机阅读
 
@@ -90,11 +90,11 @@ cargo run --locked -p rime                        # Online
 ## 自托管同步
 
 1. 管理员按[安装说明](docs/sync.md)在 Reign 服务中心导入对应服务器架构的 <code>.reign</code> 包。其他读者只需安装 Online 客户端。
-2. 在桌面侧栏点「登录 Reign」，Android 和 PICO 点「登录」，iOS 点云朵。在[账号入口](docs/previews/reign.png)填本机 Portal 或 HTTPS 地址，打开系统浏览器。PICO 可在另一台受信设备确认设备码。
+2. 在桌面侧栏点「登录 Reign」，Android 和 PICO 点「登录」，iOS 点云朵。在[账号入口](docs/previews/reign.png)粘贴管理员提供的连接链接，手机也可扫码。核对地址或设备 ID 和指纹，再查看权限并在 Rime 内登录。保留手动填写地址与指纹的方式。
 3. 核对账号后再点「开启同步」。这会双向合并整个个人书库，包含原件、书名、阅读位置、书签、划线、批注及最近删除。只想本地阅读时，保留默认设置即可。
 4. 「在这台设备保持登录」默认关闭。开启后由系统凭据库保护授权，重启会记住同步开关。可以暂停同步、取消保持登录或退出账号，三者都会保留本机书籍。
 
-私有部署中，每台设备需有自己的 Reign Portal，或使用部署方已提供的兼容 HTTPS 账号入口。移动客户端不内置 Portal。
+**从 Reign 0.4 升级**时，请先备份，按[迁移步骤](docs/sync.md#从-reign-04-升级)导出旧卷并在新实例导入，再安装 v3 服务包。旧版浏览器授权和设备码不能直接续用。只在本机阅读无需迁移。
 
 从 0.1.x 升级时，旧版地址、共享令牌和 JSON 连接文件不再生效。已经绑定旧服务器的书库会拒绝直接上传到新空间，请先看[旧书库说明](docs/sync.md#旧书库)。
 

@@ -1,5 +1,5 @@
 use super::*;
-use rime_core::{Login, SyncConfig};
+use rime_core::{Device, DeviceInfo, LinkPreview, Login, LoginOptions, SyncConfig};
 use std::time::Duration;
 
 struct SystemVault;
@@ -34,11 +34,53 @@ pub(super) enum Command {
     Open,
     Account,
     Login,
+    Submit,
+    Back,
+    Probe,
+    Pair,
+    Direct,
+    CopyKey,
+    ForgetDevice,
+    ConfirmForget,
+    OnlyTcp,
     Enable,
     Pause,
     Remember,
     Logout,
     Close,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Field {
+    Server,
+    Pin,
+    Invitation,
+    Username,
+    Password,
+}
+
+struct Pairing {
+    device: Device,
+    info: DeviceInfo,
+}
+
+enum Step {
+    Probe(String, String),
+    Key(Pairing),
+    Begun(Arc<Login>),
+    Authorized(SyncConfig),
+    Unpaired,
+}
+impl Step {
+    fn discard(self) {
+        match self {
+            Self::Begun(login) => login.cancel(),
+            Self::Authorized(account) => {
+                let _ = account.logout();
+            }
+            _ => {}
+        }
+    }
 }
 
 pub(super) struct Connection {
@@ -48,9 +90,17 @@ pub(super) struct Connection {
     pub remembered: bool,
     pub saving: bool,
     pub login: Option<Arc<Login>>,
+    pub review: Option<LinkPreview>,
     pub error: String,
     pub status: String,
-    pub issuer: search::Search,
+    pub entry: Field,
+    fields: [search::Search; 5],
+    pub fingerprint: Option<(String, String)>,
+    pairing: Option<Pairing>,
+    pub tcp_only: bool,
+    pub confirm_forget: bool,
+    pub connecting: bool,
+    attempt: u64,
     pub active: bool,
     queued: bool,
     generation: u64,
@@ -68,14 +118,79 @@ impl Connection {
             remembered: false,
             saving: false,
             login: None,
+            review: None,
             error: String::new(),
             status: String::new(),
-            issuer: search::Search::selected("http://localhost:8780"),
+            entry: Field::Server,
+            fields: [
+                Field::Server,
+                Field::Pin,
+                Field::Invitation,
+                Field::Username,
+                Field::Password,
+            ]
+            .map(search::Search::for_login),
+            fingerprint: None,
+            pairing: None,
+            tcp_only: false,
+            confirm_forget: false,
+            connecting: false,
+            attempt: 0,
             active: false,
             queued: false,
             generation: 0,
             since: None,
         }
+    }
+    pub fn field(&self, field: Field) -> &search::Search {
+        &self.fields[field as usize]
+    }
+    pub fn input(&mut self) -> &mut search::Search {
+        &mut self.fields[self.entry as usize]
+    }
+    pub fn focus(&mut self, field: Field) {
+        if self.entry != field {
+            self.input().blur();
+        }
+        self.entry = field;
+        self.input().editing = true;
+    }
+    pub fn has_link(&self) -> bool {
+        self.field(Field::Server).value.contains('#')
+            || self
+                .field(Field::Invitation)
+                .value
+                .trim()
+                .starts_with("route://")
+    }
+    fn preview_link(&self) -> Result<LinkPreview> {
+        let server = self.field(Field::Server).value.trim();
+        let offer = self.field(Field::Invitation).value.trim();
+        anyhow::ensure!(
+            server.is_empty() || offer.is_empty(),
+            "连接链接不能与其他入口或配对文件混用"
+        );
+        let link = if server.is_empty() { offer } else { server };
+        LinkPreview::parse(link, &self.field(Field::Pin).value, self.pairing.is_some())
+    }
+    pub fn paired(&self) -> Option<&DeviceInfo> {
+        self.pairing.as_ref().map(|p| &p.info)
+    }
+    pub fn tab(&mut self, reverse: bool) {
+        use Field::*;
+        let fields: &[Field] = if self.login.is_some() {
+            &[Username, Password]
+        } else if self.pairing.is_some() {
+            &[Invitation, Server, Pin]
+        } else {
+            &[Server, Pin]
+        };
+        let ix = fields.iter().position(|f| *f == self.entry).unwrap_or(0);
+        self.focus(fields[(ix + if reverse { fields.len() - 1 } else { 1 }) % fields.len()]);
+        self.input().select_all();
+    }
+    fn reset(&mut self, field: Field) {
+        self.fields[field as usize] = search::Search::for_login(field);
     }
     fn pause(&mut self) {
         self.generation += 1;
@@ -103,7 +218,7 @@ impl Reader {
                     Ok(Some((account, enabled))) => {
                         s.sync.account = Some(account.clone());
                         s.sync.remembered = true;
-                        s.sync.issuer.blur();
+                        s.sync.input().blur();
                         if enabled {
                             s.sync.config = Some(account);
                             s.schedule(cx);
@@ -168,9 +283,87 @@ impl Reader {
         .detach();
     }
 
+    fn connect_step(
+        &mut self,
+        cx: &mut Context<Self>,
+        work: impl FnOnce() -> Result<Step> + Send + 'static,
+    ) {
+        self.sync.attempt += 1;
+        let attempt = self.sync.attempt;
+        self.sync.connecting = true;
+        self.sync.error.clear();
+        self.sync.input().blur();
+        let job = cx.background_spawn(async move { work() });
+        cx.spawn(async move |this, cx| {
+            let mut answer = Some(job.await);
+            let _ = this.update(cx, |s, cx| {
+                let state = &mut s.sync;
+                if state.attempt != attempt || !state.shown {
+                    return;
+                }
+                state.connecting = false;
+                match answer.take().unwrap() {
+                    Ok(Step::Probe(address, pin)) => {
+                        state.fingerprint = Some((address, pin));
+                        state.focus(Field::Pin);
+                    }
+                    Ok(Step::Key(pair)) => {
+                        state.reset(Field::Server);
+                        state.reset(Field::Pin);
+                        state.reset(Field::Invitation);
+                        state.fingerprint = None;
+                        state.focus(Field::Invitation);
+                        state.pairing = Some(pair);
+                    }
+                    Ok(Step::Unpaired) => {
+                        state.pairing = None;
+                        state.confirm_forget = false;
+                        state.reset(Field::Server);
+                        state.reset(Field::Invitation);
+                        state.reset(Field::Pin);
+                        state.focus(Field::Server);
+                    }
+                    Ok(Step::Begun(login)) => {
+                        if state.pairing.is_some() {
+                            state.reset(Field::Server);
+                        }
+                        state.login = Some(login);
+                        state.reset(Field::Password);
+                        state.reset(Field::Invitation);
+                        state.reset(Field::Pin);
+                        state.focus(Field::Username);
+                    }
+                    Ok(Step::Authorized(account)) => {
+                        state.remembered = account.renewable();
+                        state.account = Some(account);
+                        state.login = None;
+                        state.pairing = None;
+                        state.reset(Field::Username);
+                        state.reset(Field::Server);
+                        state.fingerprint = None;
+                    }
+                    Err(error) => {
+                        state.error = error.to_string();
+                        state.login = None;
+                        state.focus(if state.pairing.is_some() {
+                            Field::Invitation
+                        } else {
+                            Field::Server
+                        });
+                    }
+                }
+                cx.notify()
+            });
+            if let Some(Ok(stale)) = answer {
+                cx.background_spawn(async move { stale.discard() }).detach();
+            }
+        })
+        .detach();
+    }
+
     pub(super) fn account_command(&mut self, cmd: Command, cx: &mut Context<Self>) {
         use Command::*;
-        if self.sync.saving && !matches!(cmd, Close) {
+        if (self.sync.saving || self.sync.connecting) && !matches!(cmd, Close) {
             return;
         }
         match cmd {
@@ -178,53 +371,127 @@ impl Reader {
             Open | Account => {
                 self.sync.error.clear();
                 self.sync.shown = true;
-                self.sync.issuer.editing = self.sync.account.is_none();
-                self.sync.issuer.select_all();
+                if self.sync.account.is_none() {
+                    self.sync.focus(Field::Server);
+                    self.sync.input().select_all();
+                }
+            }
+            Probe | Login
+                if self.sync.shown
+                    && self.sync.login.is_none()
+                    && self.sync.review.is_none()
+                    && self.sync.has_link() =>
+            {
+                self.sync.error.clear();
+                match self.sync.preview_link() {
+                    Ok(link) => {
+                        self.sync.input().blur();
+                        self.sync.review = Some(link);
+                    }
+                    Err(e) => self.sync.error = e.to_string(),
+                }
+            }
+            Probe if self.sync.shown && self.sync.login.is_none() => {
+                let address = self.sync.field(Field::Server).value.trim().to_owned();
+                if !address.starts_with("route://") {
+                    self.sync.error = "请输入 route:// 开头的服务器地址".into();
+                } else {
+                    self.connect_step(cx, move || {
+                        let pin = rime_core::Login::fingerprint(&address)?;
+                        Ok(Step::Probe(address, pin))
+                    });
+                }
+            }
+            Pair if self.sync.pairing.is_some() => return,
+            Pair if self.sync.shown && self.sync.account.is_none() => {
+                let root = self.root.clone();
+                self.connect_step(cx, move || {
+                    let device = Device::open(&root, "rime-desktop", Arc::new(SystemVault))?;
+                    let info = device.info()?;
+                    Ok(Step::Key(Pairing { device, info }))
+                });
+            }
+            Direct if self.sync.pairing.is_some() => {
+                self.sync.pairing = None;
+                self.sync.confirm_forget = false;
+                self.sync.error.clear();
+                for field in [Field::Server, Field::Pin, Field::Invitation] {
+                    self.sync.reset(field);
+                }
+                self.sync.focus(Field::Server);
+            }
+            CopyKey => {
+                if let Some(info) = self.sync.paired() {
+                    cx.write_to_clipboard(ClipboardItem::new_string(info.public.clone()));
+                }
+            }
+            ForgetDevice => self.sync.confirm_forget = !self.sync.confirm_forget,
+            ConfirmForget if self.sync.confirm_forget => {
+                if let Some(pair) = self.sync.pairing.as_ref() {
+                    let device = pair.device.clone();
+                    self.connect_step(cx, move || {
+                        device.unpair()?;
+                        Ok(Step::Unpaired)
+                    });
+                }
+            }
+            OnlyTcp => self.sync.tcp_only = !self.sync.tcp_only,
+            Remember if self.sync.account.is_none() && self.sync.login.is_none() => {
+                self.sync.remembered = !self.sync.remembered
             }
             Login
                 if self.sync.shown && self.sync.account.is_none() && self.sync.login.is_none() =>
             {
-                self.sync.error.clear();
-                match rime_core::Login::start(&self.sync.issuer.value, "rime-desktop", false) {
-                    Err(e) => self.sync.error = e.to_string(),
-                    Ok(login) => {
-                        self.sync.issuer.blur();
-                        cx.open_url(&login.url);
-                        let login = Arc::new(login);
-                        self.sync.login = Some(login.clone());
-                        let request = login.clone();
-                        let task = cx.background_spawn(async move { request.finish() });
-                        cx.spawn(async move |this, cx| {
-                            let result = task.await;
-                            this.update(cx, |s, cx| {
-                                if !s
-                                    .sync
-                                    .login
-                                    .as_ref()
-                                    .is_some_and(|active| Arc::ptr_eq(active, &login))
-                                {
-                                    if let Ok(account) = result {
-                                        cx.background_spawn(async move {
-                                            let _ = account.logout();
-                                        })
-                                        .detach();
-                                    }
-                                    return;
-                                }
-                                s.sync.login = None;
-                                match result {
-                                    Ok(account) => s.sync.account = Some(account),
-                                    Err(e) => {
-                                        s.sync.error = e.to_string();
-                                        s.sync.issuer.editing = true;
-                                    }
-                                }
-                                cx.notify()
-                            })
-                            .ok();
-                        })
-                        .detach();
-                    }
+                let options = LoginOptions {
+                    remember: self.sync.remembered,
+                    tcp_only: self.sync.tcp_only,
+                };
+                let (addr, pin, offer) = match self.sync.review.take() {
+                    Some(link) => (link.address, link.fingerprint, link.offer),
+                    None => (
+                        self.sync.field(Field::Server).value.trim().to_owned(),
+                        self.sync.field(Field::Pin).value.clone(),
+                        self.sync.field(Field::Invitation).value.clone(),
+                    ),
+                };
+                let device = self.sync.pairing.as_ref().map(|p| p.device.clone());
+                if device.is_none() && !addr.starts_with("route://") {
+                    self.sync.error = "请输入 route:// 开头的服务器地址".into();
+                } else {
+                    self.connect_step(cx, move || {
+                        let login = match device {
+                            Some(d) => d.login(&offer, &pin, &addr, options)?,
+                            None => rime_core::Login::start(&addr, &pin, "rime-desktop", options)?,
+                        };
+                        Ok(Step::Begun(Arc::new(login)))
+                    });
+                }
+            }
+            Submit if self.sync.login.is_some() => {
+                let name = self.sync.field(Field::Username).value.clone();
+                if name.trim().is_empty() || self.sync.field(Field::Password).value.is_empty() {
+                    self.sync.error = "请输入账号和密码".into();
+                    self.sync.focus(if name.trim().is_empty() {
+                        Field::Username
+                    } else {
+                        Field::Password
+                    });
+                } else {
+                    let auth = self.sync.login.as_ref().unwrap().clone();
+                    let password =
+                        std::mem::take(&mut self.sync.fields[Field::Password as usize].value);
+                    self.sync.reset(Field::Password);
+                    let root = self.root.clone();
+                    self.connect_step(cx, move || {
+                        let account = auth.approve(&name, password)?;
+                        if account.renewable()
+                            && let Err(e) = account.remember(&root, Arc::new(SystemVault), false)
+                        {
+                            let _ = account.logout();
+                            return Err(e);
+                        }
+                        Ok(Step::Authorized(account))
+                    });
                 }
             }
             Enable | Pause | Remember if !self.sync.active => self.account_preferences(cmd, cx),
@@ -249,12 +516,45 @@ impl Reader {
                     .detach();
                 }
             }
-            Close => {
+            Back if self.sync.review.is_some() => {
+                self.sync.review = None;
+                self.sync.focus(if self.sync.pairing.is_some() {
+                    Field::Invitation
+                } else {
+                    Field::Server
+                });
+            }
+            Back | Close => {
+                self.sync.review = None;
+                self.sync.attempt += 1;
+                self.sync.connecting = false;
+                self.sync.confirm_forget = false;
+                self.sync.error.clear();
                 if let Some(login) = self.sync.login.take() {
-                    login.cancel();
+                    cx.background_spawn(async move { login.cancel() }).detach();
                 }
-                self.sync.shown = false;
-                self.sync.issuer.blur();
+                self.sync.reset(Field::Password);
+                self.sync.reset(Field::Username);
+                self.sync.reset(Field::Pin);
+                self.sync.reset(Field::Invitation);
+                self.sync.focus(Field::Server);
+                if matches!(cmd, Close) {
+                    self.sync.shown = false;
+                    self.sync.reset(Field::Server);
+                    self.sync.input().blur();
+                    self.sync.pairing = None;
+                    self.sync.fingerprint = None;
+                    if self.sync.account.is_none() {
+                        self.sync.remembered = false;
+                    }
+                } else if self.sync.pairing.is_some() {
+                    let root = self.root.clone();
+                    self.connect_step(cx, move || {
+                        let device = Device::open(&root, "rime-desktop", Arc::new(SystemVault))?;
+                        let info = device.info()?;
+                        Ok(Step::Key(Pairing { device, info }))
+                    });
+                }
             }
             _ => {}
         }

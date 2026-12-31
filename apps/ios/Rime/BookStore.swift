@@ -34,6 +34,7 @@ final class BookStore: ObservableObject {
     @Published private(set) var account: ReignAccount?
     @Published private(set) var pending: ReignLogin?
     @Published var loginError = ""
+    @Published private(set) var authorizing = false
     private var attempt = UUID()
     private var deferred: Task<Void, Never>?
     private var queued = false
@@ -124,40 +125,74 @@ final class BookStore: ObservableObject {
     }
 
     #if !RIME_OFFLINE
-    func login(_ issuer: String) {
-        guard pending == nil && account == nil else { return }
+    func beginLogin(address: String, pin: String, remember: Bool, tcpOnly: Bool,
+                    device: ReignDevice?, offer: String) {
+        guard !authorizing && pending == nil && account == nil else { return }
         loginError = ""
+        authorizing = true
         let ticket = UUID()
         attempt = ticket
         Task {
             do {
-                let auth = try await Task.detached {
-                    try ReignLogin(issuer: issuer, platform: "ios")
+                let auth = try await Task.detached { () throws -> ReignLogin in
+                    if let device {
+                        return try device.begin(offer: offer, pin: pin, address: address,
+                                                remember: remember, tcpOnly: tcpOnly)
+                    }
+                    return try ReignLogin(address: address, pin: pin, platform: "ios",
+                                          remember: remember, tcpOnly: tcpOnly)
                 }.value
-                guard ticket == attempt else { auth.cancel(); return }
-                pending = auth
-                guard let url = URL(string: auth.url()), await UIApplication.shared.open(url) else {
-                    auth.cancel()
-                    if ticket == attempt { loginError = "系统浏览器无法打开授权页"; pending = nil }
+                guard ticket == attempt else {
+                    Task.detached { auth.cancel() }
                     return
                 }
-                let session = try await Task.detached { try auth.finish() }.value
+                pending = auth
+            } catch {
+                if ticket == attempt { loginError = error.localizedDescription }
+            }
+            if ticket == attempt { authorizing = false }
+        }
+    }
+
+    func approveLogin(username: String, password: String) {
+        guard !authorizing, let auth = pending else { return }
+        authorizing = true
+        pending = nil
+        let ticket = attempt
+        let db = library
+        loginError = ""
+        Task {
+            do {
+                let session = try await Task.detached {
+                    let session = try auth.approve(username: username, password: password)
+                    if session.renewable() {
+                        do {
+                            try session.remember(library: db, vault: DeviceVault(), enabled: false)
+                        } catch {
+                            try? session.logout()
+                            throw error
+                        }
+                    }
+                    return session
+                }.value
                 guard ticket == attempt else {
                     Task.detached { try? session.logout() }
                     return
                 }
+                remembered = session.renewable()
                 account = session
             } catch {
                 if ticket == attempt { loginError = error.localizedDescription }
             }
-            if ticket == attempt { pending = nil }
+            if ticket == attempt { authorizing = false }
         }
     }
 
     func cancelLogin() {
         attempt = UUID()
-        pending?.cancel()
+        if let auth = pending { Task.detached { auth.cancel() } }
         pending = nil
+        authorizing = false
         loginError = ""
     }
 

@@ -8,6 +8,9 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.TextFieldValue
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
@@ -64,14 +67,18 @@ internal fun BookDialog(onDismiss: () -> Unit, content: @Composable () -> Unit) 
 
 @Composable
 internal fun NameInput(
-    value: TextFieldValue, onValueChange: (TextFieldValue) -> Unit, submit: () -> Unit, hint: String = "输入书名"
+    value: TextFieldValue, onValueChange: (TextFieldValue) -> Unit, submit: () -> Unit, hint: String = "输入书名", secret: Boolean = false
 ) {
     val colors = LocalPalette.current
     TextField(
         value = value, onValueChange = onValueChange,
         modifier = Modifier.fillMaxWidth(), singleLine = true,
         placeholder = { Text(hint, color = colors.secondary) },
-        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+        visualTransformation = if (secret) PasswordVisualTransformation() else VisualTransformation.None,
+        keyboardOptions = KeyboardOptions(
+            keyboardType = if (secret) KeyboardType.Password else KeyboardType.Text,
+            imeAction = ImeAction.Done
+        ),
         keyboardActions = KeyboardActions(onDone = { submit() }),
         colors = TextFieldDefaults.textFieldColors(
             backgroundColor = colors.ink.copy(alpha = .06f), focusedColor = colors.selection,

@@ -1,120 +1,206 @@
-//! Reign is opt-in. Only an explicit request to remember this device enables
-//! system credential storage. The library holds no token or login URL.
+//! Reign is opt-in. Remembering an account and creating a device pairing
+//! are separate choices. The library holds no token, secret or login URL.
+mod device;
+mod link;
+pub use link::LinkPreview;
 mod vault;
 use anyhow::{Context, Result, ensure};
+pub use device::{Device, DeviceInfo};
 use reign_client::{
-    ReignClient, TokenResponse, Tokens,
+    NativeClient, NativeLogin, TokenResponse, Tokens, TrustedServer,
     route::{self, Codec, Mode, Open, Protection},
 };
 use rime_protocol::{Catalog, reign::*};
-use serde::{Serialize, de::DeserializeOwned};
+use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use serde_json::{Value, json};
 use std::{
-    sync::{Arc, Mutex, mpsc},
+    path::PathBuf,
+    sync::{Arc, Mutex, OnceLock},
     time::{Duration, Instant},
 };
 use tokio::runtime::Runtime;
 pub use vault::Vault;
 
-pub struct Login {
-    pub url: String,
-    pub code: Option<String>,
-    cancel: route::CancellationToken,
-    result: Mutex<Option<mpsc::Receiver<Result<SyncConfig>>>>,
+#[derive(Default, Clone, Copy)]
+pub struct LoginOptions {
+    pub remember: bool,
+    pub tcp_only: bool,
 }
 
+#[derive(Clone, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+enum Endpoint {
+    Direct(TrustedServer),
+    Paired {
+        key: String,
+        pin: String,
+        root: String,
+        address: String,
+    },
+}
+impl Endpoint {
+    fn address(&self) -> &str {
+        match self {
+            Self::Direct(v) => v.address(),
+            Self::Paired { address, .. } => address,
+        }
+    }
+}
+
+fn runtime() -> Result<Runtime> {
+    Ok(tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()?)
+}
+fn normalize_pin(value: &str) -> Result<String> {
+    let pin = value.trim().to_ascii_lowercase();
+    ensure!(
+        rime_protocol::valid_id(&pin),
+        "请填写管理员提供的 64 位 SHA-256 指纹"
+    );
+    Ok(pin)
+}
+
+struct Challenge {
+    rt: Runtime,
+    client: NativeClient,
+    pending: NativeLogin,
+    target: Endpoint,
+    options: LoginOptions,
+}
+pub struct Login {
+    pub issuer: String,
+    pub app: String,
+    pub permissions: Vec<String>,
+    pub address: String,
+    challenge: Mutex<Option<Challenge>>,
+}
 impl Login {
-    /// Begin on a worker. The SDK owns the browser PKCE callback or device polling.
-    pub fn start(issuer: &str, client_id: &str, device: bool) -> Result<Self> {
+    pub fn fingerprint(address: &str) -> Result<String> {
+        let address = address.trim();
+        ensure!(address.len() <= 512, "请检查 Route 入口地址");
+        Ok(runtime()?
+            .block_on(NativeClient::discover(address))?
+            .fingerprint())
+    }
+
+    /// The pin comes from the operator, not from the discovery response.
+    pub fn start(address: &str, pin: &str, client_id: &str, options: LoginOptions) -> Result<Self> {
         ensure!(CLIENTS.contains(&client_id), "无效的 Rime 客户端");
-        let issuer = issuer.trim().trim_end_matches('/').to_owned();
+        let address = address.trim();
+        ensure!(address.len() <= 512, "请检查 Route 入口地址");
+        let pin = normalize_pin(pin)?;
+        let rt = runtime()?;
+        let link = reign_client::ServerLink::new(address, &pin)?;
+        // Only new accounts enter here. Restore reuses the vault's complete
+        // TrustedServer and never takes the root or target from the input form.
+        let client = rt.block_on(NativeClient::from_server_link(&link, client_id, None))?;
+        let server = client.server().clone();
+        Self::begin(rt, client, Endpoint::Direct(server), client_id, options)
+    }
+
+    fn begin(
+        rt: Runtime,
+        client: NativeClient,
+        target: Endpoint,
+        client_id: &str,
+        options: LoginOptions,
+    ) -> Result<Self> {
+        let client = client.tcp_only(options.tcp_only);
+        let scopes = SCOPES
+            .into_iter()
+            .filter(|s| *s != "offline_access" || options.remember)
+            .collect::<Vec<_>>();
+        let pending = rt
+            .block_on(client.begin(&scopes))
+            .context("无法获取 Rime 授权，请检查 Reign 版本和服务状态")?;
+        let grant = &pending.consent;
         ensure!(
-            issuer.len() <= 512 && !issuer.chars().any(char::is_control),
-            "请输入有效的 Reign 入口地址"
+            grant.client_id == client_id && !grant.issuer.is_empty(),
+            "授权来源不正确"
         );
-        let client = ReignClient::new(&issuer, client_id)?;
-        let client_id = client_id.to_owned();
-        let cancel = route::CancellationToken::new();
-        let stop = cancel.clone();
-        let (prompts, prompt) = mpsc::channel::<(String, Option<String>)>();
-        let (done, result) = mpsc::channel();
-        std::thread::Builder::new().name("rime-reign-login".into()).spawn(move || {
-            let authorize=|| -> Result<SyncConfig> {
-                let rt=tokio::runtime::Builder::new_current_thread().enable_all().build()?;
-                let tokens=rt.block_on(async {
-                    tokio::select! {
-                        _=stop.cancelled()=>anyhow::bail!("已取消登录"),
-                        result=async {
-                            if device {
-                                client.device_login(&SCOPES, |url, code| {
-                                    let _=prompts.send((url.into(),Some(code.into())));
-                                }).await
-                            } else {
-                                client.browser_login(&SCOPES, |url| {
-                                    prompts.send((url.into(),None)).map_err(|_|anyhow::anyhow!("登录已关闭"))
-                                }).await
-                            }
-                        }=>result
-                    }
-                })?;
-                let info=rt.block_on(discover(&client,&tokens,&issuer));
-                let (name,partition)=match info {
-                    Ok(info) if !stop.is_cancelled()=>info,
-                    other=>{
-                        let _=rt.block_on(client.revoke(&tokens));
-                        other?;
-                        anyhow::bail!("已取消登录")
-                    }
-                };
-                Ok(SyncConfig{ issuer, name, partition, inner:Arc::new(Session {
-                    client_id,client, runtime:rt, credentials:Mutex::new(Some(Credential::new(tokens)?)),
-                })})
-            };
-            if let Err(mpsc::SendError(Ok(account)))=done.send(authorize()) {
-                let _=account.logout();
-            }
-        })?;
-        let (url, code) = match prompt.recv_timeout(Duration::from_secs(25)) {
-            Ok(p) => p,
-            Err(mpsc::RecvTimeoutError::Disconnected) => {
-                result.recv().context("Reign 登录已关闭")??;
-                anyhow::bail!("Reign 未返回授权入口");
-            }
-            Err(_) => {
-                cancel.cancel();
-                anyhow::bail!("等待 Reign 登录入口超时");
-            }
-        };
         Ok(Self {
-            url,
-            code,
-            cancel,
-            result: Mutex::new(Some(result)),
+            issuer: grant.issuer.clone(),
+            app: grant.name.clone(),
+            address: target.address().to_owned(),
+            permissions: grant
+                .permissions
+                .iter()
+                .map(|p| format!("{} ({})", p.label, p.id))
+                .collect(),
+            challenge: Mutex::new(Some(Challenge {
+                rt,
+                client,
+                pending,
+                target,
+                options,
+            })),
         })
     }
 
-    pub fn finish(&self) -> Result<SyncConfig> {
-        let rx = self
-            .result
+    pub fn approve(&self, user: &str, password: String) -> Result<SyncConfig> {
+        let password = zeroize::Zeroizing::new(password);
+        ensure!(
+            !user.trim().is_empty() && !password.is_empty(),
+            "请输入账号和密码"
+        );
+        let Challenge {
+            rt,
+            client,
+            pending,
+            target,
+            options,
+        } = self
+            .challenge
             .lock()
-            .map_err(|_| anyhow::anyhow!("登录已关闭"))?
+            .map_err(|_| anyhow::anyhow!("授权已关闭"))?
             .take()
-            .context("登录请求已使用")?;
-        rx.recv().context("登录已关闭")?
+            .context("本次授权已结束，请重新核对入口")?;
+        let client_id = pending.consent.client_id.clone();
+        let mut password = password;
+        let tokens = rt
+            .block_on(pending.approve(user.trim(), std::mem::take(&mut *password)))
+            .context("Reign 登录失败，请检查账号、密码或重新获取授权")?;
+        let info = rt.block_on(discover(&client, &tokens, &self.issuer));
+        let (name, partition) = match info {
+            Ok(info) if tokens.refresh_token().is_some() == options.remember => info,
+            result => {
+                let _ = rt.block_on(client.revoke(&tokens));
+                result?;
+                anyhow::bail!("授权期限与保持登录选项不一致")
+            }
+        };
+        let credentials = Credential::new(tokens)?;
+        Ok(SyncConfig {
+            issuer: self.issuer.clone(),
+            name,
+            partition,
+            inner: Arc::new(Session {
+                client_id,
+                client: OnceLock::from(client),
+                target,
+                tcp_only: options.tcp_only,
+                runtime: rt,
+                pairing: None,
+                credentials: Mutex::new(Some(credentials)),
+            }),
+        })
     }
 
     pub fn cancel(&self) {
-        self.cancel.cancel()
+        if let Ok(mut item) = self.challenge.lock()
+            && let Some(c) = item.take()
+        {
+            let _ = c.rt.block_on(c.pending.cancel());
+        }
     }
 }
 
-impl Drop for Login {
-    fn drop(&mut self) {
-        self.cancel();
-    }
-}
-
-async fn discover(client: &ReignClient, tokens: &Tokens, issuer: &str) -> Result<(String, String)> {
+async fn discover(
+    client: &NativeClient,
+    tokens: &Tokens,
+    issuer: &str,
+) -> Result<(String, String)> {
     let connection = client
         .connect(tokens)
         .await
@@ -180,20 +266,28 @@ impl Credential {
     fn new(tokens: Tokens) -> Result<Self> {
         let ttl = tokens.expires_in().context("授权缺少有效期")?;
         ensure!(
-            tokens.refresh_token().is_some() && ttl <= Duration::from_secs(900),
-            "需要 Reign 离线访问授权"
+            !ttl.is_zero() && ttl <= Duration::from_secs(900),
+            "无效的 Reign 授权期限"
         );
+        let margin = if tokens.refresh_token().is_some() {
+            65
+        } else {
+            0
+        };
         Ok(Self {
             tokens,
             saved: None,
             verify_identity: false,
-            renew_at: Instant::now() + ttl.saturating_sub(Duration::from_secs(65)),
+            renew_at: Instant::now() + ttl.saturating_sub(Duration::from_secs(margin)),
         })
     }
 }
 struct Session {
     client_id: String,
-    client: ReignClient,
+    client: OnceLock<NativeClient>,
+    target: Endpoint,
+    tcp_only: bool,
+    pairing: Option<(PathBuf, Arc<dyn Vault>)>,
     runtime: Runtime,
     credentials: Mutex<Option<Credential>>,
 }
@@ -207,6 +301,16 @@ pub struct SyncConfig {
 }
 
 impl SyncConfig {
+    pub fn address(&self) -> &str {
+        self.inner.target.address()
+    }
+    pub fn renewable(&self) -> bool {
+        self.inner.credentials.lock().is_ok_and(|c| {
+            c.as_ref()
+                .is_some_and(|c| c.tokens.refresh_token().is_some())
+        })
+    }
+
     pub fn logout(&self) -> Result<()> {
         let session = &self.inner;
         let old = session
@@ -217,8 +321,8 @@ impl SyncConfig {
         if let Some(old) = old {
             let cleared = old.saved.map(|s| s.clear()).transpose();
             session
-                .runtime
-                .block_on(session.client.revoke(&old.tokens))
+                .client()
+                .and_then(|client| session.runtime.block_on(client.revoke(&old.tokens)))
                 .map_err(|_| {
                     anyhow::anyhow!("已退出本机，未能撤销远端授权，请在 Reign「我的账号」中撤销")
                 })?;
@@ -229,6 +333,27 @@ impl SyncConfig {
 }
 
 impl Session {
+    // Restoring a paused account must not contact the directory or the server.
+    fn client(&self) -> Result<&NativeClient> {
+        if let Some(client) = self.client.get() {
+            return Ok(client);
+        }
+        let client = match &self.target {
+            Endpoint::Direct(trust) => NativeClient::new(trust.clone(), &self.client_id)?,
+            Endpoint::Paired { .. } => {
+                let (root, vault) = self.pairing.as_ref().context("请在本机重新配对")?;
+                Device::restore(
+                    &self.runtime,
+                    root,
+                    vault.clone(),
+                    &self.client_id,
+                    &self.target,
+                )?
+            }
+        };
+        let _ = self.client.set(client.tcp_only(self.tcp_only));
+        self.client.get().context("无法恢复 Reign 客户端")
+    }
     /// A rotated token replaces the old value while the lock is held. An
     /// ambiguous refresh leaves no reusable token. Never replay a failed write.
     fn authenticated<T>(
@@ -241,17 +366,13 @@ impl Session {
             .lock()
             .map_err(|_| anyhow::anyhow!("请重新登录 Reign"))?;
         if state.as_ref().is_some_and(|c| Instant::now() >= c.renew_at) {
-            // An unavailable portal should not discard the saved login. Only
-            // consume a refresh token after a successful endpoint discovery.
+            let client = self.client()?;
             if let Some(binding) = state.as_ref().and_then(|c| c.saved.as_ref()) {
-                self.runtime
-                    .block_on(self.client.route_config())
-                    .context("Reign 入口暂不可用")?;
                 binding.rotating()?;
             }
             let old = state.take().context("请重新登录 Reign")?;
             let token = old.tokens.refresh_token().context("请重新登录 Reign")?;
-            let fresh = match self.runtime.block_on(self.client.refresh(token.secret())) {
+            let fresh = match self.runtime.block_on(client.refresh(token.secret())) {
                 Ok(fresh) => fresh,
                 Err(error) => {
                     if let Some(binding) = old.saved {
@@ -264,7 +385,7 @@ impl Session {
             if let Some(mut saved) = old.saved {
                 if let Err(e) = saved.renewed(&next.tokens) {
                     let _ = saved.clear();
-                    let _ = self.runtime.block_on(self.client.revoke(&next.tokens));
+                    let _ = self.runtime.block_on(client.revoke(&next.tokens));
                     return Err(e);
                 }
                 next.verify_identity = old.verify_identity;
@@ -272,10 +393,8 @@ impl Session {
             }
             *state = Some(next);
             if let Some(conn) = connection {
-                self.runtime.block_on(
-                    self.client
-                        .reauthenticate(conn, &state.as_ref().unwrap().tokens),
-                )?;
+                self.runtime
+                    .block_on(client.reauthenticate(conn, &state.as_ref().unwrap().tokens))?;
             }
         }
         let current = state.as_mut().context("请重新登录 Reign")?;
@@ -315,7 +434,9 @@ impl Remote {
     pub fn new(cfg: &SyncConfig) -> Result<Self> {
         let s = &cfg.inner;
         let connection = s
-            .authenticated(None, |tokens| s.runtime.block_on(s.client.connect(tokens)))
+            .authenticated(None, |tokens| {
+                s.runtime.block_on(s.client()?.connect(tokens))
+            })
             .context("无法连接 Reign，请检查账号入口和授权")?;
         Ok(Self {
             base: format!("reign:{}", cfg.partition),
@@ -379,30 +500,36 @@ impl Remote {
 mod tests {
     use super::*;
     #[test]
-    fn rejects_non_local_cleartext_and_foreign_clients() {
+    fn rejects_untrusted_addresses_and_missing_operator_pins() {
         for url in [
-            "http://192.0.2.1:8780",
-            "http://user:pass@localhost:8780",
-            "http://localhost:8780/path",
-            "https://example.org/?token=a",
+            "http://localhost:8780",
+            "https://example.org",
+            "route://user:password@localhost",
+            "route://localhost/?token=secret",
             "javascript:alert(1)",
         ] {
-            assert!(Login::start(url, "rime-desktop", false).is_err());
+            assert!(
+                Login::start(url, &"0".repeat(64), "rime-desktop", Default::default()).is_err()
+            );
         }
-        assert!(Login::start("https://example.org", "foreign", true).is_err());
-    }
-    #[test]
-    fn browser_can_cancel_before_authorization() -> Result<()> {
-        let login = Login::start("http://localhost:8780", "rime-desktop", false)?;
         assert!(
-            login
-                .url
-                .starts_with("http://localhost:8780/oauth/authorize?")
+            Login::start(
+                "route://example.org",
+                "",
+                "rime-desktop",
+                Default::default()
+            )
+            .is_err()
         );
-        assert!(login.url.contains("code_challenge_method=S256"));
-        login.cancel();
-        assert!(login.finish().is_err());
-        Ok(())
+        assert!(
+            Login::start(
+                "route://example.org",
+                &"0".repeat(64),
+                "foreign",
+                Default::default()
+            )
+            .is_err()
+        );
     }
 }
 
