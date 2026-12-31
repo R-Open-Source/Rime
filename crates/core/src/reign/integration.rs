@@ -23,6 +23,8 @@ impl super::Vault for MemoryVault {
             .ok_or_else(|| anyhow::anyhow!("No credential"))
     }
     fn write(&self, key: &str, bytes: &[u8]) -> anyhow::Result<()> {
+        // Native Windows Credential Manager limits a generic credential to 2,560 bytes.
+        assert!(bytes.len() <= 2560, "record bytes: {}", bytes.len());
         self.0.lock().unwrap().insert(key.into(), bytes.into());
         Ok(())
     }
@@ -32,25 +34,192 @@ impl super::Vault for MemoryVault {
     }
 }
 
-fn login(client: &str, who: &str, device: bool) -> anyhow::Result<SyncConfig> {
-    let request = Login::start(&env::var("RIME_TEST_PORTAL")?, client, device)?;
+fn options() -> super::LoginOptions {
+    super::LoginOptions {
+        remember: true,
+        tcp_only: env::var_os("RIME_TEST_TCP").is_some(),
+    }
+}
+fn direct(client: &str, remember: bool) -> anyhow::Result<Login> {
+    Login::start(
+        &env::var("RIME_TEST_ROUTE")?,
+        &env::var("RIME_TEST_PIN")?,
+        client,
+        super::LoginOptions {
+            remember,
+            ..options()
+        },
+    )
+}
+fn login(client: &str, who: &str) -> anyhow::Result<SyncConfig> {
+    let request = direct(client, true)?;
+    assert!(
+        request
+            .permissions
+            .iter()
+            .any(|p| p.contains("offline_access"))
+    );
+    request.approve(who, env::var(format!("RIME_TEST_{}", who.to_uppercase()))?)
+}
+fn transition(name: &str) -> anyhow::Result<()> {
+    let file = std::path::PathBuf::from(env::var("RIME_TEST_DIR")?).join(name);
+    fs::write(&file, [])?;
+    let start = std::time::Instant::now();
+    while file.try_exists()? {
+        anyhow::ensure!(
+            start.elapsed().as_secs() < 80,
+            "Service operation timed out"
+        );
+        std::thread::sleep(std::time::Duration::from_millis(80));
+    }
+    Ok(())
+}
+
+fn invite(folder: &std::path::Path, public: &str) -> anyhow::Result<(String, String)> {
+    fs::write(folder.join("public.tmp"), public)?;
+    fs::rename(folder.join("public.tmp"), folder.join("public"))?;
+    for _ in 0..800 {
+        if folder.join("invite").exists() {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+    let offer = fs::read_to_string(folder.join("invite"))?;
+    fs::remove_file(folder.join("invite"))?;
+    Ok((offer, fs::read_to_string(folder.join("pin"))?))
+}
+
+fn paired() -> anyhow::Result<SyncConfig> {
+    let client = "rime-pico";
     let folder = std::path::PathBuf::from(env::var("RIME_TEST_DIR")?);
-    let tmp = folder.join("pending.tmp");
-    fs::write(
-        &tmp,
-        serde_json::to_vec(&(who, &request.url, &request.code))?,
+    let root = folder.join("paired-library");
+    let vault = Arc::new(MemoryVault::default());
+    let device = super::Device::open(&root, client, vault.clone())?;
+    let public = device.info()?.public;
+    let (offer, pin) = invite(&folder, &public)?;
+    assert!(
+        device
+            .login(&offer, &"0".repeat(64), "", options())
+            .is_err()
+    );
+    assert!(device.info()?.address.is_empty());
+    let offline = super::Device::open(
+        &folder.join("offline-key"),
+        client,
+        Arc::new(MemoryVault::default()),
     )?;
-    fs::rename(tmp, folder.join("pending.json"))?;
-    request.finish()
+    assert!(
+        offline.login(&offer, &pin, "", options()).is_err(),
+        "offer was issued to a different device"
+    );
+    let fixed = fs::read_to_string(folder.join("fixed"))?;
+    let fixed_pin = fs::read_to_string(folder.join("fixed-pin"))?;
+    let encrypted: serde_json::Value = serde_json::from_str(&fixed)?;
+    let text = |key: &str| encrypted[key].as_str().unwrap();
+    let request = device.login(&fixed, &fixed_pin, text("address"), options())?;
+    assert!(!device.info()?.online);
+    request.cancel();
+    if folder.join("device-link").exists() {
+        let raw = fs::read_to_string(folder.join("device-link"))?;
+        assert!(super::LinkPreview::parse(&raw, "", false).is_err());
+        let link = super::LinkPreview::parse(&raw, &fixed_pin, true)?;
+        assert_eq!(link.address, format!("route://id/{}", text("id")));
+        assert!(
+            offline
+                .login(&link.offer, &link.fingerprint, "", options())
+                .is_err()
+        );
+        let request = device.login(&link.offer, &link.fingerprint, &link.address, options())?;
+        request.cancel();
+        assert!(
+            device.login(&fixed, &fixed_pin, "", options()).is_err(),
+            "an older invitation cannot replace a newer device QR"
+        );
+        println!("Reign device QR, foreign device rejection and rollback guard OK");
+    }
+    assert!(
+        device.login(&offer, &pin, "", options()).is_err(),
+        "a device must not silently change trust roots"
+    );
+    device.unpair()?;
+    let device = super::Device::open(&root, client, vault.clone())?;
+    let public = device.info()?.public;
+    let (offer, pin) = invite(&folder, &public)?;
+    let request = device.login(&offer, &pin, "", options())?;
+    let info = device.info()?;
+    assert!(info.online && info.address.starts_with("route://id/"));
+    assert_eq!(info.address, request.address);
+    request.cancel();
+    assert!(request.approve("admin", "unused".into()).is_err());
+    let device = super::Device::open(&root, client, vault.clone())?;
+    assert_eq!(device.info()?.public, public);
+    assert!(
+        device
+            .login("", "", "route://localhost:8788", options())
+            .is_err()
+    );
+    let request = device.login("", "", &info.address, options())?;
+    let account = request.approve("admin", env::var("RIME_TEST_ADMIN")?)?;
+    account.remember(&root, vault.clone(), false)?;
+    drop(account);
+    let mark = || -> u64 {
+        let entries = vault.0.lock().unwrap();
+        let data = entries.values().find_map(|v| {
+            let value: serde_json::Value = serde_json::from_slice(v).ok()?;
+            value["link"]["mark"]["version"].as_u64()
+        });
+        data.unwrap()
+    };
+    let original = mark();
+    transition("republish")?;
+    let (account, enabled) = SyncConfig::restore(&root, client, vault.clone())?.unwrap();
+    assert_eq!(original, mark(), "a paused account contacted the directory");
+    assert!(!enabled);
+    Remote::new(&account)?.catalog(0)?;
+    assert!(
+        mark() > original,
+        "missing checkpoint after directory change"
+    );
+    let saved = mark();
+    transition("republish")?;
+    Remote::new(&account)?.catalog(0)?;
+    assert!(mark() > saved, "live client skipped directory refresh");
+    println!(
+        "Fixed invitation, device isolation, permanent ID refresh and persisted checkpoints OK"
+    );
+    Ok(account)
 }
 
 #[test]
 #[ignore = "run with scripts/test-reign.py and a disposable Reign instance"]
 fn sync_across_devices() -> anyhow::Result<()> {
-    let cfg = login("rime-desktop", "admin", false)?;
-    let mobile = login("rime-android", "admin", false)?;
-    let second = login("rime-ios", "member", false)?;
-    let headset = login("rime-pico", "admin", true)?;
+    let address = env::var("RIME_TEST_ROUTE")?;
+    assert_eq!(Login::fingerprint(&address)?, env::var("RIME_TEST_PIN")?);
+    assert!(Login::start(&address, &"0".repeat(64), "rime-desktop", options()).is_err());
+    let request = direct("rime-desktop", false)?;
+    assert!(
+        request
+            .permissions
+            .iter()
+            .all(|p| !p.contains("offline_access"))
+    );
+    let session = request.approve("admin", env::var("RIME_TEST_ADMIN")?)?;
+    assert!(!session.renewable());
+    assert!(request.approve("admin", "unused".into()).is_err());
+    let local = tempfile::tempdir()?;
+    assert!(
+        session
+            .remember(local.path(), Arc::new(MemoryVault::default()), true)
+            .is_err()
+    );
+    let old = Remote::new(&session)?;
+    session.logout()?;
+    assert!(old.catalog(0).is_err());
+    println!("Native Route fingerprint, one-shot consent, no-refresh session and revocation OK");
+    let cfg = login("rime-desktop", "admin")?;
+    let mobile = login("rime-android", "admin")?;
+    let second = login("rime-ios", "member")?;
+    let headset = paired()?;
     assert_eq!(cfg.partition, mobile.partition);
     assert_eq!(cfg.partition, headset.partition);
     assert_ne!(cfg.partition, second.partition);
@@ -60,6 +229,12 @@ fn sync_across_devices() -> anyhow::Result<()> {
     let db = Library::open(&local)?;
     let restore = || SyncConfig::restore(&local, "rime-desktop", vault.clone());
     assert!(restore()?.is_none());
+    // Restoring a local library backup does not restore a device-only key.
+    db.db.execute(
+        "INSERT INTO settings VALUES('reign-account-v1',?1)",
+        [Uuid::new_v4().to_string()],
+    )?;
+    assert!(restore().is_err());
     cfg.remember(&local, vault.clone(), false)?;
     assert!(
         restore().is_err(),
@@ -72,6 +247,9 @@ fn sync_across_devices() -> anyhow::Result<()> {
     )?;
     Uuid::parse_str(&marker)?;
     drop(cfg);
+    let sealed = vault.0.lock().unwrap().remove(&marker).unwrap();
+    assert!(restore().is_err());
+    vault.0.lock().unwrap().insert(marker, sealed);
     let (paused, enabled) = restore()?.unwrap();
     assert!(!enabled);
     paused.remember(&local, vault.clone(), true)?;
@@ -430,19 +608,6 @@ fn sync_across_devices() -> anyhow::Result<()> {
     assert_eq!(header.codec, "identity");
     assert_eq!(bytes, &full[..BLOCK]);
     assert!(remote.raw("block.get", query).is_err());
-    let transition = |name: &str| -> anyhow::Result<()> {
-        let file = std::path::PathBuf::from(env::var("RIME_TEST_DIR")?).join(name);
-        fs::write(&file, [])?;
-        let start = std::time::Instant::now();
-        while file.try_exists()? {
-            anyhow::ensure!(
-                start.elapsed().as_secs() < 80,
-                "Service operation timed out"
-            );
-            std::thread::sleep(std::time::Duration::from_millis(80));
-        }
-        Ok(())
-    };
     if env::var("RIME_TEST_LIFECYCLE").as_deref() == Ok("1") {
         let before = remote.catalog(0)?;
         transition("upgrade")?;
@@ -532,7 +697,7 @@ fn sync_across_devices() -> anyhow::Result<()> {
     second.logout()?;
     transition("restore")?;
     assert!(Remote::new(&headset).and_then(|r| r.catalog(0)).is_err());
-    let restored = login("rime-desktop", "admin", false)?;
+    let restored = login("rime-desktop", "admin")?;
     let snapshot = Remote::new(&restored)?.catalog(0)?;
     assert_eq!(snapshot.server, baseline.server);
     assert_ne!(snapshot.snapshot, baseline.snapshot);
@@ -562,5 +727,55 @@ fn sync_across_devices() -> anyhow::Result<()> {
         "Verified {} bytes, resumed after {BLOCK}, sent {} bytes, recovered lost reply at rev 5",
         book.bytes, sent.sent_bytes
     );
+    Ok(())
+}
+
+#[test]
+#[ignore = "run with scripts/test-reign-migration.py against a stopped v2 fixture"]
+fn read_migrated_library() -> anyhow::Result<()> {
+    let old: serde_json::Value = serde_json::from_str(&env::var("RIME_TEST_LEGACY")?)?;
+    let cfg = login("rime-desktop", "admin")?;
+    let remote = Remote::new(&cfg)?;
+    let catalog = remote.catalog(0)?;
+    assert_eq!(catalog.server, old["server"]);
+    assert_eq!(catalog.snapshot, old["snapshot"]);
+    assert_eq!(catalog.items.len(), 3);
+    for (i, item) in catalog.items.iter().enumerate() {
+        assert_eq!(item.meta.id, old["ids"][i]);
+        assert_eq!(item.cursor, i as i64 + 6);
+        assert_eq!(item.shelf.trashed, i == 1);
+        assert_eq!(item.ready, i == 0);
+    }
+    let id = &catalog.items[0].meta.id;
+    let root = tempfile::tempdir()?;
+    let mut db = Library::open(root.path())?;
+    assert_eq!(db.sync(&cfg)?.downloaded, 1);
+    assert_eq!(sha_file(&db.original(id)?)?, *id);
+    assert_eq!(db.book(id)?.position, Location { part: 1, offset: 0 });
+    assert_eq!(db.book(id)?.title, "旧书");
+    assert_eq!(db.marks(id)?[0].label, "旧书签");
+    assert_eq!(db.annotations(id)?[0].entry.note, "旧笔记");
+    let p: Progress = serde_json::from_value(old["progress"].clone())?;
+    let reply: Reply = remote.change("progress.put", id, &p)?;
+    assert!(!reply.conflict);
+    assert_eq!(reply.head.revision, 3);
+    let meta = &catalog.items[2].meta;
+    let start: Upload = remote.request("book.begin", meta)?;
+    assert_eq!(start.offset, BLOCK as u64);
+    let bytes = b"y";
+    let packet = pack(
+        &Header {
+            block: Block {
+                book: meta.id.clone(),
+                number: 1,
+            },
+            codec: "identity".into(),
+            sha256: digest(bytes),
+        },
+        bytes,
+    )?;
+    let ack: Upload = serde_json::from_slice(&remote.raw("block.put", packet)?)?;
+    assert!(ack.ready);
+    cfg.logout()?;
     Ok(())
 }

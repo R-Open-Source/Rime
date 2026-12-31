@@ -1,6 +1,6 @@
 //! Online only. Credentials cross the FFI boundary only in the platform vault callbacks.
 use super::{MobileLibrary, Result, error};
-use rime_core::{Login, SyncConfig};
+use rime_core::{Device, Login, LoginOptions, SyncConfig};
 use std::sync::Arc;
 
 #[uniffi::export(callback_interface)]
@@ -26,6 +26,23 @@ impl rime_core::Vault for MobileVault {
         anyhow::ensure!(self.0.erase(key.to_owned()), "凭据移除失败");
         Ok(())
     }
+}
+
+#[derive(uniffi::Record)]
+pub struct ReignLink {
+    pub address: String,
+    pub fingerprint: String,
+    pub offer: String,
+}
+
+#[uniffi::export]
+pub fn inspect_reign_link(value: String, pin: String, paired: bool) -> Result<ReignLink> {
+    let link = rime_core::LinkPreview::parse(&value, &pin, paired).map_err(error)?;
+    Ok(ReignLink {
+        address: link.address,
+        fingerprint: link.fingerprint,
+        offer: link.offer,
+    })
 }
 
 #[derive(uniffi::Record)]
@@ -62,29 +79,90 @@ pub fn restore_account(
 }
 
 #[derive(uniffi::Object)]
+pub struct ReignDevice(Device);
+
+#[uniffi::export]
+impl ReignDevice {
+    #[uniffi::constructor]
+    pub fn new(
+        library: Arc<MobileLibrary>,
+        platform: String,
+        vault: Box<dyn AccountVault>,
+    ) -> Result<Self> {
+        Device::open(
+            &library.root,
+            client_id(&platform)?,
+            Arc::new(MobileVault(vault)),
+        )
+        .map(Self)
+        .map_err(error)
+    }
+    pub fn public_key(&self) -> Result<String> {
+        self.0.info().map(|i| i.public).map_err(error)
+    }
+    pub fn address(&self) -> Result<String> {
+        self.0.info().map(|i| i.address).map_err(error)
+    }
+    pub fn unpair(&self) -> Result<()> {
+        self.0.unpair().map_err(error)
+    }
+    pub fn begin(
+        &self,
+        offer: String,
+        pin: String,
+        address: String,
+        remember: bool,
+        tcp_only: bool,
+    ) -> Result<Arc<ReignLogin>> {
+        self.0
+            .login(&offer, &pin, &address, LoginOptions { remember, tcp_only })
+            .map(|login| Arc::new(ReignLogin(login)))
+            .map_err(error)
+    }
+}
+
+#[uniffi::export]
+pub fn reign_fingerprint(address: String) -> Result<String> {
+    Login::fingerprint(&address).map_err(error)
+}
+
+#[derive(uniffi::Object)]
 pub struct ReignLogin(Login);
 
 #[uniffi::export]
 impl ReignLogin {
     #[uniffi::constructor]
-    pub fn new(issuer: String, platform: String) -> Result<Self> {
-        let client = client_id(&platform)?;
-        Login::start(&issuer, client, platform == "pico")
-            .map(Self)
-            .map_err(error)
+    pub fn new(
+        address: String,
+        pin: String,
+        platform: String,
+        remember: bool,
+        tcp_only: bool,
+    ) -> Result<Self> {
+        Login::start(
+            &address,
+            &pin,
+            client_id(&platform)?,
+            LoginOptions { remember, tcp_only },
+        )
+        .map(Self)
+        .map_err(error)
     }
-    pub fn url(&self) -> String {
-        self.0.url.clone()
+    pub fn app(&self) -> String {
+        self.0.app.clone()
     }
-    pub fn code(&self) -> Option<String> {
-        self.0.code.clone()
+    pub fn address(&self) -> String {
+        self.0.address.clone()
+    }
+    pub fn permissions(&self) -> Vec<String> {
+        self.0.permissions.clone()
     }
     pub fn cancel(&self) {
         self.0.cancel()
     }
-    pub fn finish(&self) -> Result<Arc<ReignAccount>> {
+    pub fn approve(&self, username: String, password: String) -> Result<Arc<ReignAccount>> {
         self.0
-            .finish()
+            .approve(&username, password)
             .map(|cfg| Arc::new(ReignAccount(cfg)))
             .map_err(error)
     }
@@ -98,8 +176,11 @@ impl ReignAccount {
     pub fn name(&self) -> String {
         self.0.name.clone()
     }
-    pub fn issuer(&self) -> String {
-        self.0.issuer.clone()
+    pub fn address(&self) -> String {
+        self.0.address().into()
+    }
+    pub fn renewable(&self) -> bool {
+        self.0.renewable()
     }
     pub fn remember(
         &self,

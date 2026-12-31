@@ -30,6 +30,7 @@ def archive(app):
     import os
     from licenses import notices
     edition = os.environ.get("RIME_EDITION", "online")
+    check(bool(info.get("NSCameraUsageDescription")) == (edition == "online"), "Incorrect camera disclosure")
     check((app / "Licenses.txt").read_bytes() == notices(edition), "Unexpected license bundle")
     executable = (app / "Rime").read_bytes()
     check((b"rime:read" in executable) == (edition == "online"), "Wrong account features in iOS archive")

@@ -29,7 +29,14 @@ jobs:
         run: |
           set -euo pipefail
           sudo apt-get update -qq
-          sudo apt-get install -y musl-tools
+          sudo apt-get install -y musl-tools postgresql-common
+          # Reign backups require pg_dump / pg_restore with Zstandard support.
+          if ! apt-cache show postgresql-18 >/dev/null 2>&1; then
+            sudo /usr/share/postgresql-common/pgdg/apt.postgresql.org.sh -y
+            sudo apt-get update -qq
+          fi
+          sudo apt-get install -y postgresql-18 postgresql-client-18
+          echo "/usr/lib/postgresql/18/bin" >> "$GITHUB_PATH"
           rustup update stable --no-self-update
           rustup default stable
           rustup target add "$TARGET"
@@ -39,7 +46,7 @@ jobs:
           file rime-server
           if readelf -l rime-server | grep INTERP || readelf -d rime-server | grep '(NEEDED)'; then exit 1; fi
           if ./rime-server </dev/null; then exit 1; fi
-      - name: Install a test-signed package and exercise both OAuth flows, isolation and transfers
+      - name: Test native Route login, directory pairing, PostgreSQL, S3, recovery and both transports
         run: |
           set -euo pipefail
           sdk=$(cargo metadata --locked --format-version 1 --filter-platform "$TARGET" | python3 -c '
@@ -52,8 +59,8 @@ jobs:
           cargo build --locked --manifest-path "$REIGN_SOURCE/Cargo.toml" -p reign -p reign-package -p reign-portal --bins
           cargo test --locked --lib --features online -p rime-core --no-run
           export RIME_TEST_SERVICE="$PWD/rime-server"
-          python3 -B scripts/test-reign.py
-          RIME_TEST_TCP=1 python3 -B scripts/test-reign.py
+          ./scripts/reign-lab.sh
+          RIME_TEST_TCP=1 ./scripts/reign-lab.sh
       - uses: actions/upload-artifact@v4
         with:
           name: service-${{ matrix.platform }}

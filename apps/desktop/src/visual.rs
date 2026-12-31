@@ -111,6 +111,13 @@ pub(super) fn run(dest: Option<PathBuf>) -> Result<()> {
         Arc::new(()),
         gpui_platform::current_headless_renderer,
     );
+    #[cfg(feature = "online")]
+    if std::env::var_os("RIME_VISUAL_LOGIN").is_some() {
+        if let Some(dir) = dest.as_ref() {
+            std::fs::create_dir_all(dir)?;
+        }
+        return check_updates(&mut cx, tmp.path(), dest.as_deref());
+    }
     let window = cx.open_window(size(px(1080.), px(760.)), |window, app| {
         app.new(|cx| Reader::new(window, cx, root, Vec::new()))
     })?;
@@ -822,19 +829,105 @@ fn check_updates(cx: &mut HeadlessAppContext, tmp: &Path, dest: Option<&Path>) -
             }
             window.read_with(cx, |r, _| {
                 assert!(r.sync.shown && r.sync.account.is_none() && r.sync.config.is_none());
-                assert_eq!(r.sync.issuer.value, "http://localhost:8780");
+                assert!(r.sync.field(sync::Field::Server).value.is_empty() && !r.sync.remembered);
             })?;
             if let Some(dir) = dest {
                 cx.capture_screenshot(window.into())?
                     .save(dir.join(format!("reign-{name}.png")))?;
             }
+            key(cx, "tab")?;
+            window.read_with(cx, |s, _| assert!(s.sync.entry == sync::Field::Pin))?;
+            key(cx, "shift-tab")?;
+            window.read_with(cx, |s, _| assert!(s.sync.entry == sync::Field::Server))?;
             window.update(cx, |s, w, cx| {
-                s.sync.issuer.value = "http://insecure.example".to_owned();
-                s.sync.issuer.move_to_end();
+                s.sync.input().value = "http://insecure.example".to_owned();
+                s.sync.input().move_to_end();
                 s.perform(Action::Reign(sync::Command::Login), w, cx);
                 assert!(s.sync.login.is_none() && !s.sync.error.is_empty());
             })?;
-            key(cx, "escape")?;
+            if std::env::var_os("RIME_VISUAL_LOGIN").is_some() {
+                let command = |cx: &mut HeadlessAppContext, cmd| -> Result<()> {
+                    window.update(cx, |s, w, cx| s.perform(Action::Reign(cmd), w, cx))?;
+                    paint(cx)
+                };
+                let input = |cx: &mut HeadlessAppContext, text: &str| -> Result<()> {
+                    window.update(cx, |s, w, cx| {
+                        s.sync.input().select_all();
+                        s.replace_text_in_range(None, text, w, cx);
+                    })?;
+                    paint(cx)
+                };
+                input(cx, &std::env::var("RIME_TEST_ROUTE")?)?;
+                command(cx, sync::Command::Probe)?;
+                let pin = std::env::var("RIME_TEST_PIN")?;
+                window.read_with(cx, |s, _| {
+                    assert!(
+                        s.sync.entry == sync::Field::Pin
+                            && s.sync.fingerprint.as_ref().unwrap().1 == pin
+                    );
+                    assert!(
+                        s.sync.field(sync::Field::Pin).value.is_empty(),
+                        "A probe must never self-approve"
+                    );
+                })?;
+                if width > 500. {
+                    input(cx, &pin)?;
+                } else {
+                    key(cx, "shift-tab")?;
+                    let link = format!("{}#sha256={pin}", std::env::var("RIME_TEST_ROUTE")?);
+                    input(cx, &link)?;
+                    command(cx, sync::Command::Login)?;
+                    window.read_with(cx, |s, _| {
+                        assert!(s.sync.review.is_some() && s.sync.login.is_none());
+                        assert_eq!(s.sync.review.as_ref().unwrap().fingerprint, pin);
+                    })?;
+                    if let Some(dir) = dest {
+                        cx.capture_screenshot(window.into())?
+                            .save(dir.join(format!("review-{name}.png")))?;
+                    }
+                }
+                command(cx, sync::Command::Login)?;
+                window.read_with(cx, |s, _| {
+                    assert!(s.sync.login.is_some() && s.sync.entry == sync::Field::Username)
+                })?;
+                if let Some(dir) = dest {
+                    cx.capture_screenshot(window.into())?
+                        .save(dir.join(format!("consent-{name}.png")))?;
+                }
+                input(cx, "admin")?;
+                key(cx, "tab")?;
+                input(cx, "排版测试")?;
+                key(cx, "ctrl-a")?;
+                key(cx, "ctrl-c")?;
+                window.read_with(cx, |s, app| {
+                    assert!(s.sync.entry == sync::Field::Password);
+                    assert_eq!(s.sync.field(sync::Field::Password).display(), "••••");
+                    assert_ne!(
+                        app.read_from_clipboard().and_then(|i| i.text()).as_deref(),
+                        Some("排版测试")
+                    );
+                })?;
+                input(cx, &std::env::var("RIME_TEST_ADMIN")?)?;
+                command(cx, sync::Command::Submit)?;
+                window.read_with(cx, |s, _| {
+                    assert!(
+                        s.sync.account.is_some() && !s.sync.remembered && s.sync.config.is_none(),
+                        "login failed: {}",
+                        s.sync.error
+                    );
+                    assert!(s.sync.field(sync::Field::Password).value.is_empty());
+                })?;
+                if let Some(dir) = dest {
+                    cx.capture_screenshot(window.into())?
+                        .save(dir.join(format!("logged-in-{name}.png")))?;
+                }
+                command(cx, sync::Command::Logout)?;
+                println!(
+                    "Native Route consent, password masking, login without sync and logout OK ({width})"
+                );
+            } else {
+                key(cx, "escape")?;
+            }
             window.read_with(cx, |s, _| assert!(!s.account_open()))?;
         }
         if width > 500. {

@@ -8,6 +8,9 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.TextFieldValue
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -57,14 +60,18 @@ internal fun BookDialog(onDismiss: () -> Unit, content: @Composable () -> Unit) 
 
 @Composable
 internal fun NameInput(
-    value: TextFieldValue, onValueChange: (TextFieldValue) -> Unit, submit: () -> Unit, hint: String = "输入书名"
+    value: TextFieldValue, onValueChange: (TextFieldValue) -> Unit, submit: () -> Unit, hint: String = "输入书名", secret: Boolean = false
 ) {
     val colors = LocalPalette.current
     OutlinedTextField(
         value = value, onValueChange = onValueChange,
         modifier = Modifier.fillMaxWidth(), singleLine = true,
         placeholder = { Text(hint, color = colors.secondary) },
-        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+        visualTransformation = if (secret) PasswordVisualTransformation() else VisualTransformation.None,
+        keyboardOptions = KeyboardOptions(
+            keyboardType = if (secret) KeyboardType.Password else KeyboardType.Text,
+            imeAction = ImeAction.Done
+        ),
         keyboardActions = KeyboardActions(onDone = { submit() }),
         shape = RoundedCornerShape(12.dp),
         colors = OutlinedTextFieldDefaults.colors(

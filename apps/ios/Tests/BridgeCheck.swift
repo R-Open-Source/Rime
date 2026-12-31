@@ -7,11 +7,11 @@ struct BridgeCheck {
         defer { try? FileManager.default.removeItem(at: folder) }
         let client = MobileLibrary(root: folder.path)
         #if !RIME_OFFLINE
-        let request = try ReignLogin(issuer: "http://localhost:8780", platform: "ios")
-        precondition(request.url().contains("code_challenge_method=S256"))
-        request.cancel()
-        let cancelled = try? request.finish()
-        precondition(cancelled == nil)
+        let invalid = try? ReignLogin(address: "http://localhost:8780", pin: String(repeating: "0", count: 64), platform: "ios", remember: false, tcpOnly: false)
+        precondition(invalid == nil)
+        let pin = String(repeating: "ab", count: 32)
+        let link = try inspectReignLink(value: "route://example.org#sha256=" + pin, pin: "", paired: false)
+        precondition(link.address == "route://example.org:8788" && link.fingerprint == pin && link.offer.isEmpty)
         #endif
         do {
             let id = try client.importBook(path: CommandLine.arguments[1])

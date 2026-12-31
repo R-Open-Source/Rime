@@ -116,8 +116,13 @@ class PreviewTests(unittest.TestCase):
             apk = Path(temp) / file
             with zipfile.ZipFile(apk, "w") as archive:
                 archive.writestr("assets/Licenses.txt", preview["notices"]("online"))
+                archive.writestr("assets/QR-NOTICES.txt", "QR licenses")
                 archive.writestr("lib/arm64-v8a/librime_bridge.so", f"{TAG} /R-Open-Source/Rime/releases {file} rime:read")
-            with patch("subprocess.check_output", side_effect=[cert, details, cert, details]):
+            camera = "uses-permission: name='android.permission.CAMERA'"
+            with patch("subprocess.check_output", side_effect=[cert, details, ""]):
+                with self.assertRaisesRegex(SystemExit, "camera permission"):
+                    preview["validate_apk"](apk, TAG)
+            with patch("subprocess.check_output", side_effect=[cert, details, camera] * 2):
                 preview["validate_apk"](apk, TAG)
                 with self.assertRaisesRegex(SystemExit, "wrong tag"):
                     preview["validate_apk"](apk, TAG[:-1] + "2")

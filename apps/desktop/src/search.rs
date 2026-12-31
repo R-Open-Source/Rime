@@ -20,6 +20,9 @@ pub(super) struct Search {
     pub geometry: Rc<RefCell<Option<LineGeometry>>>,
     pub dragging: bool,
     pub multiline: bool,
+    pub secret: bool,
+    #[cfg(feature = "online")]
+    pub login: Option<sync::Field>,
     pub lines: Rc<RefCell<Vec<(usize, LineGeometry)>>>,
     pub offset: Rc<std::cell::Cell<usize>>,
 }
@@ -35,6 +38,28 @@ pub(super) fn byte(text: &str, units: usize) -> usize {
     text.len()
 }
 impl Search {
+    #[cfg(feature = "online")]
+    pub fn for_login(field: sync::Field) -> Self {
+        Self {
+            login: Some(field),
+            secret: field == sync::Field::Password,
+            ..Default::default()
+        }
+    }
+    pub fn display(&self) -> String {
+        if self.secret {
+            "•".repeat(self.value.chars().count())
+        } else {
+            self.value.clone()
+        }
+    }
+    pub fn displayed_byte(&self, offset: usize) -> usize {
+        if self.secret {
+            self.value[..offset].chars().count() * '•'.len_utf8()
+        } else {
+            offset
+        }
+    }
     pub fn selected(value: &str) -> Self {
         Self {
             value: value.to_owned(),
@@ -82,7 +107,15 @@ impl Search {
             .unwrap_or_else(|| self.selection());
         // Leave room above the 250-character book limit for an editable error
         // state and IME preedit. Do not split a Unicode scalar when pasting.
-        let available = 4096usize.saturating_sub(self.value.len() - span.len());
+        #[cfg(feature = "online")]
+        let limit = if self.login == Some(sync::Field::Invitation) {
+            16384usize
+        } else {
+            4096
+        };
+        #[cfg(not(feature = "online"))]
+        let limit = 4096usize;
+        let available = limit.saturating_sub(self.value.len() - span.len());
         let mut insert = String::new();
         for c in text
             .chars()
@@ -123,6 +156,14 @@ impl Search {
         let Some(g) = layout.as_ref() else {
             return self.value.len();
         };
+        if self.secret {
+            let pos = g.line.closest_index_for_x(x - g.origin.x) / '•'.len_utf8();
+            return self
+                .value
+                .char_indices()
+                .nth(pos)
+                .map_or(self.value.len(), |(ix, _)| ix);
+        }
         if g.line.text.as_ref() != self.value {
             return self.value.len();
         }
@@ -199,7 +240,7 @@ impl Search {
                 }
             }
             "c" | "x" if cmd => {
-                if !sel.is_empty() {
+                if !self.secret && !sel.is_empty() {
                     cx.write_to_clipboard(ClipboardItem::new_string(self.value[sel].to_owned()));
                     if key == "x" {
                         self.edit(None, "", false, None);
@@ -243,7 +284,7 @@ impl Reader {
     fn field(&self) -> &Search {
         #[cfg(feature = "online")]
         if self.sync.shown {
-            return &self.sync.issuer;
+            return self.sync.field(self.sync.entry);
         }
         if self.editing_note() {
             &self.tools.draft
@@ -258,7 +299,7 @@ impl Reader {
     pub(super) fn field_mut(&mut self) -> &mut Search {
         #[cfg(feature = "online")]
         if self.sync.shown {
-            return &mut self.sync.issuer;
+            return self.sync.input();
         }
         if self.editing_note() {
             &mut self.tools.draft
@@ -304,7 +345,11 @@ impl EntityInputHandler for Reader {
         let field = self.field();
         let span = field.bytes(range);
         *actual = Some(field.utf16(span.clone()));
-        Some(field.value[span].to_owned())
+        if field.secret {
+            Some("•".repeat(field.value[span].encode_utf16().count()))
+        } else {
+            Some(field.value[span].to_owned())
+        }
     }
     fn selected_text_range(
         &mut self,
@@ -372,11 +417,14 @@ impl EntityInputHandler for Reader {
         let Some(g) = geometry.as_ref() else {
             return Some(bounds);
         };
-        if g.line.text.as_ref() != field.value {
+        if !field.secret && g.line.text.as_ref() != field.value {
             return Some(bounds);
         }
         let r = field.bytes(range);
-        let x = |n| (g.origin.x + g.line.x_for_index(n)).clamp(g.bounds.left(), g.bounds.right());
+        let x = |n| {
+            (g.origin.x + g.line.x_for_index(field.displayed_byte(n)))
+                .clamp(g.bounds.left(), g.bounds.right())
+        };
         Some(Bounds::from_corners(
             point(x(r.start), g.bounds.top()),
             point(x(r.end), g.bounds.bottom()),
@@ -400,6 +448,14 @@ impl EntityInputHandler for Reader {
 #[cfg(test)]
 mod tests {
     use super::Search;
+    #[test]
+    fn password_painting_and_selection_use_masked_offsets() {
+        let mut f = Search::selected("A密📖");
+        f.secret = true;
+        assert_eq!(f.display(), "•••");
+        assert_eq!(f.displayed_byte("A密".len()), "••".len());
+        assert_eq!(f.displayed_byte(f.cursor), f.display().len());
+    }
     #[test]
     fn ime_and_emoji_replacement() {
         let mut field = Search::selected("《书名》批注");

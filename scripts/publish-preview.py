@@ -128,6 +128,9 @@ def validate_apk(file, tag):
             f"Unexpected signing certificate for {file.name}")
     output = subprocess.check_output([tools / "aapt", "dump", "badging", file], text=True)
     platform = "psp" if package.endswith(".psp") else "android"
+    camera = platform == "android" and edition == "online"
+    permissions = subprocess.check_output([tools / "aapt", "dump", "permissions", file], text=True)
+    require(("android.permission.CAMERA" in permissions) == camera, f"Unexpected camera permission in {file.name}")
     gradle = (ROOT / "apps" / platform / "app" / "build.gradle.kts").read_text()
     build = re.search(r"^\s*versionCode\s*=\s*(\d+)\s*$", gradle, re.MULTILINE)[1]
     require(f"package: name='{package}'" in output and f"versionName='{VERSION}'" in output
@@ -135,6 +138,7 @@ def validate_apk(file, tag):
             and "application-debuggable" not in output,
             f"Wrong package, version, ABI or build type for {file.name}")
     with zipfile.ZipFile(file) as apk:
+        require(("assets/QR-NOTICES.txt" in apk.namelist()) == camera, f"Incorrect QR notices in {file.name}")
         so = apk.read("lib/arm64-v8a/librime_bridge.so")
         require((b"rime:read" in so) == (edition == "online") and file.name.encode() in so,
                 f"Wrong edition or update target for {file.name}")

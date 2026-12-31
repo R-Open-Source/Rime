@@ -36,6 +36,9 @@ final class ReaderUITests: XCTestCase {
             #else
             tap("connect", in: app)
             XCTAssertTrue(app.textFields["reign-issuer"].waitForExistence(timeout: 8))
+            XCTAssertTrue(app.textFields["reign-pin"].exists)
+            XCTAssertTrue(app.buttons["reign-scan"].exists)
+            XCTAssertFalse(app.secureTextFields["reign-password"].exists)
             tap("reign-done", in: app)
             #endif
             tap("about", in: app)

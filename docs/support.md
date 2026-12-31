@@ -42,7 +42,7 @@ Rime 是个人文件阅读器。应用没有自带书籍、书源搜索、公共
 
 **换了设备，怎么接着读？**
 
-安装 [Online 版](https://github.com/R-Open-Source/Rime/releases)，连接已安装 Rime 的 [Reign](sync.md)。在浏览器或受信设备上登录，核对账号，再开启同步。按需勾选「在这台设备保持登录」。新设备会下载原件和阅读位置，空间不足时先清理设备上的其他文件。旧版 JSON 配置无法用于 Reign。
+安装 [Online 版](https://github.com/R-Open-Source/Rime/releases)，连接已安装 Rime 的 [Reign](sync.md)。通过管理员提供的 Route 地址与 64 位指纹直连，或选择「设备配对」。核对授权后在 Rime 内登录，再开启同步。Reign 0.4 旧实例需由管理员[先迁移再安装](sync.md#从-reign-04-升级)。按需勾选「在这台设备保持登录」。新设备会下载原件和阅读位置，空间不足时先清理设备上的其他文件。旧版 JSON 配置无法用于 Reign。
 
 **两个设备进度不同**
 

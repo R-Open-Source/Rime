@@ -1,7 +1,59 @@
 use super::*;
-use crate::sync::Command;
+use crate::sync::{Command, Field};
+
+fn grouped(pin: &str) -> String {
+    pin.as_bytes()
+        .chunks(8)
+        .map(String::from_utf8_lossy)
+        .collect::<Vec<_>>()
+        .join("  ")
+}
+
+fn option(
+    text: &'static str,
+    on: bool,
+    cmd: Command,
+    p: Palette,
+    cx: &mut Context<Reader>,
+) -> Stateful<Div> {
+    afford(text, Action::Reign(cmd), cx)
+        .flex_none()
+        .gap_2()
+        .py_1()
+        .child(
+            row()
+                .size(px(17.))
+                .justify_center()
+                .rounded(px(5.))
+                .border_1()
+                .border_color(rgb(if on { p.accent } else { p.faint }))
+                .when(on, |d| {
+                    d.bg(rgb(p.accent)).child(glyph("check", 14., p.window))
+                }),
+        )
+        .child(label(text, 13., p.ink))
+}
 
 impl Reader {
+    fn account_input(
+        &self,
+        field: Field,
+        hint: &'static str,
+        p: Palette,
+        cx: &mut Context<Self>,
+    ) -> Div {
+        let input = self.sync.field(field);
+        row()
+            .px_3()
+            .h(px(39.))
+            .w_full()
+            .rounded(px(9.))
+            .flex_none()
+            .bg(rgb(p.field))
+            .border_1()
+            .border_color(rgb(if input.editing { p.accent } else { p.rule }))
+            .child(self.edit_line(input, 14., hint, p, cx))
+    }
     pub(super) fn account_footer(&self, footer: Div, p: Palette, cx: &mut Context<Self>) -> Div {
         let connected = self.sync.config.is_some();
         let text = if !connected {
@@ -47,12 +99,12 @@ impl Reader {
     pub(super) fn account_dialog(&self, p: Palette, cx: &mut Context<Self>) -> Stateful<Div> {
         let state = &self.sync;
         let compact = self.viewport.width < px(420.) || self.viewport.height < px(370.);
-        let width = (self.viewport.width - px(24.)).min(px(432.));
-        let mut content = col()
+        let width = (self.viewport.width - px(24.)).min(px(456.));
+        let frame = col()
             .id("account-frame")
             .w(width)
             .max_h(self.viewport.height - px(24.))
-            .overflow_y_scroll()
+            .overflow_hidden()
             .bg(rgb(p.window))
             .border_1()
             .border_color(rgb(p.rule))
@@ -70,7 +122,21 @@ impl Reader {
                     .child(div().flex_1())
                     .child(tool("close", Action::Reign(Command::Close), false, p, cx)),
             );
-        let mut actions = row().flex_none().justify_end().gap_1();
+        let mut content = col()
+            .w_full()
+            .min_h_0()
+            .id(if state.review.is_some() {
+                "reign-link"
+            } else if state.login.is_some() {
+                "reign-consent"
+            } else if state.paired().is_some() {
+                "reign-key"
+            } else {
+                "reign-input"
+            })
+            .overflow_y_scroll()
+            .gap(px(if compact { 7. } else { 12. }));
+        let mut actions = row().flex_none().flex_wrap().justify_end().gap_1();
         if let Some(account) = &state.account {
             let enabled = state.config.is_some();
             let status = if enabled {
@@ -80,38 +146,28 @@ impl Reader {
             };
             content=content.child(col().flex_none().bg(rgb(p.soft)).p_3().gap_1().rounded(px(10.))
                 .child(title(account.name.clone(),15.,p.ink).truncate())
-                .child(label(account.issuer.clone(),12.,p.faint).truncate())
+                .child(label(account.address().to_owned(),12.,p.faint).truncate())
                 .child(label(status.to_owned(),13.,p.accent)))
                 .child(label(if enabled {"暂停后，书籍、书签和阅读记录仍会保留在本机。"}
                 else {"开启后会合并个人书库，上传和下载原书、进度、书签、划线和批注。改名、移入最近删除和恢复也会同步。"},13.,p.muted).flex_none());
-            content = content
-                .child(
-                    afford("reign-remember", Action::Reign(Command::Remember), cx)
-                        .w_full()
-                        .flex_none()
-                        .py_1()
-                        .gap_2()
-                        .child(
-                            row()
-                                .size(px(18.))
-                                .flex_none()
-                                .justify_center()
-                                .rounded(px(5.))
-                                .border_1()
-                                .border_color(rgb(if state.remembered {
-                                    p.accent
-                                } else {
-                                    p.faint
-                                }))
-                                .when(state.remembered, |d| {
-                                    d.bg(rgb(p.accent)).child(glyph("check", 14., p.window))
-                                }),
-                        )
-                        .child(label("在这台设备保持登录", 13., p.ink)),
-                )
-                .when(!state.error.is_empty(), |d| {
-                    d.child(label(state.error.clone(), 13., p.accent).flex_none())
-                });
+            if account.renewable() {
+                content = content.child(option(
+                    "在这台设备保持登录",
+                    state.remembered,
+                    Command::Remember,
+                    p,
+                    cx,
+                ));
+            } else {
+                content = content.child(
+                    label(
+                        "本次登录未申请离线授权。需要保持登录时，请重新登录并勾选。",
+                        12.,
+                        p.muted,
+                    )
+                    .flex_none(),
+                );
+            }
             if !state.active && !state.saving {
                 actions = actions
                     .child(btn(
@@ -139,54 +195,278 @@ impl Reader {
                         cx,
                     ));
             }
-        } else if state.login.is_some() {
-            content = content
-                .child(title("在浏览器中确认登录", 16., p.ink).flex_none())
-                .child(label("确认后回到这里，选择是否同步书库。", 13., p.muted).flex_none());
-            actions = actions.child(btn(
-                "取消登录",
-                "",
-                Action::Reign(Command::Close),
-                false,
-                p,
-                cx,
-            ));
-        } else {
+        } else if state.connecting || state.saving {
+            content = content.child(label("正在连接 Reign…", 14., p.muted).flex_none());
+            actions = actions.child(btn("取消", "", Action::Reign(Command::Close), false, p, cx));
+        } else if let Some(link) = &state.review {
             content = content
                 .child(
-                    col()
+                    title(
+                        if link.offer.is_empty() {
+                            "核对服务器"
+                        } else {
+                            "核对设备入口"
+                        },
+                        15.,
+                        p.ink,
+                    )
+                    .flex_none(),
+                )
+                .child(label(link.address.clone(), 13., p.ink).flex_none())
+                .child(label("链接中的 SHA-256 指纹", 12., p.muted).flex_none())
+                .child(
+                    label(grouped(&link.fingerprint), 12., p.ink)
+                        .line_height(px(19.))
                         .flex_none()
-                        .gap_2()
-                        .child(title("账号入口", 13., p.muted))
-                        .child(
-                            row()
-                                .px_2()
-                                .h(px(39.))
-                                .w_full()
-                                .rounded(px(9.))
-                                .bg(rgb(p.field))
-                                .border_1()
-                                .border_color(rgb(p.accent))
-                                .child(self.edit_line(
-                                    &state.issuer,
-                                    14.,
-                                    "http://localhost:8780",
-                                    p,
-                                    cx,
-                                )),
-                        ),
+                        .bg(rgb(p.soft))
+                        .p_2()
+                        .rounded(px(7.)),
                 )
                 .child(
                     label(
-                        "使用本机 Reign Portal 或 HTTPS 账号地址。登录后可以单独开启书库同步。",
+                        "请确认这是管理员提供的链接，并独立核对指纹。确认后才会连接 Reign。",
                         13.,
                         p.muted,
                     )
                     .flex_none(),
-                )
-                .when(!state.error.is_empty(), |d| {
-                    d.child(label(state.error.clone(), 13., p.accent).flex_none())
-                });
+                );
+            actions = actions
+                .child(btn("返回", "", Action::Reign(Command::Back), false, p, cx))
+                .child(btn(
+                    "确认并查看授权",
+                    "",
+                    Action::Reign(Command::Login),
+                    true,
+                    p,
+                    cx,
+                ));
+        } else if let Some(login) = &state.login {
+            let summary = col()
+                .gap_1()
+                .flex_none()
+                .rounded(px(10.))
+                .p_2()
+                .bg(rgb(p.soft))
+                .child(title(login.app.clone(), 14., p.ink).truncate())
+                .child(label(login.address.clone(), 12., p.muted).truncate());
+            let permissions = col().flex_none().gap_1().children(
+                login
+                    .permissions
+                    .iter()
+                    .map(|text| label(text.clone(), 12., p.ink).flex_none()),
+            );
+            content = content.child(summary);
+            if compact {
+                content = content
+                    .child(self.account_input(Field::Username, "账号", p, cx))
+                    .child(self.account_input(Field::Password, "密码", p, cx))
+                    .child(title("本次授权", 12., p.muted).flex_none())
+                    .child(permissions);
+            } else {
+                content = content
+                    .child(permissions)
+                    .child(self.account_input(Field::Username, "账号", p, cx))
+                    .child(self.account_input(Field::Password, "密码", p, cx));
+            }
+            content = content.child(label("授权后仍需单独开启同步。", 12., p.muted).flex_none());
+            actions = actions
+                .child(btn("返回", "", Action::Reign(Command::Back), false, p, cx))
+                .child(btn(
+                    "登录并授权",
+                    "",
+                    Action::Reign(Command::Submit),
+                    true,
+                    p,
+                    cx,
+                ));
+        } else {
+            let paired = state.paired();
+            content = content.child(
+                row()
+                    .w_full()
+                    .gap_1()
+                    .flex_none()
+                    .p_1()
+                    .rounded(px(10.))
+                    .bg(rgb(p.field))
+                    .children(
+                        [
+                            ("服务器直连", Command::Direct, paired.is_none()),
+                            ("设备配对", Command::Pair, paired.is_some()),
+                        ]
+                        .map(|(text, cmd, selected)| {
+                            afford(text, Action::Reign(cmd), cx)
+                                .flex_1()
+                                .justify_center()
+                                .h(px(31.))
+                                .rounded(px(7.))
+                                .when(selected, |d| d.bg(rgb(p.window)).shadow_sm())
+                                .child(title(text, 13., if selected { p.accent } else { p.muted }))
+                        }),
+                    ),
+            );
+            if let Some(info) = paired {
+                content = content
+                    .child(
+                        row()
+                            .gap_1()
+                            .flex_none()
+                            .child(title("设备公钥", 13., p.muted))
+                            .child(div().flex_1())
+                            .child(btn(
+                                "复制公钥",
+                                "",
+                                Action::Reign(Command::CopyKey),
+                                false,
+                                p,
+                                cx,
+                            )),
+                    )
+                    .child(
+                        label(info.public.clone(), 12., p.ink)
+                            .truncate()
+                            .flex_none(),
+                    );
+                if info.address.is_empty() {
+                    content=content.child(label("请将公钥交给管理员，粘贴签发的配对文件内容，并从另一渠道核对配对指纹。设备私钥保存在系统凭据库。",12.,p.muted).flex_none());
+                } else {
+                    content = content
+                        .child(
+                            label(
+                                if info.online {
+                                    "在线目录 · 已配对"
+                                } else {
+                                    "离线入口 · 已配对"
+                                },
+                                13.,
+                                p.accent,
+                            )
+                            .flex_none(),
+                        )
+                        .child(
+                            label(info.address.clone(), 12., p.ink)
+                                .truncate()
+                                .flex_none(),
+                        )
+                        .child(
+                            label(
+                                "留空可使用已配对入口。更新文件时请重新输入配对指纹。",
+                                12.,
+                                p.muted,
+                            )
+                            .flex_none(),
+                        );
+                }
+                content = content
+                    .child(self.account_input(
+                        Field::Invitation,
+                        "粘贴配对 JSON 或设备专属链接",
+                        p,
+                        cx,
+                    ))
+                    .child(self.account_input(Field::Server, "永久 ID 或加密地址（可留空）", p, cx))
+                    .child(self.account_input(Field::Pin, "管理员提供的配对指纹", p, cx));
+                if state.confirm_forget {
+                    content = content
+                        .child(
+                            label(
+                                "移除此设备密钥后，需向管理员申请新的配对文件。",
+                                12.,
+                                p.muted,
+                            )
+                            .flex_none(),
+                        )
+                        .child(
+                            row()
+                                .flex_none()
+                                .justify_end()
+                                .child(btn(
+                                    "取消",
+                                    "",
+                                    Action::Reign(Command::ForgetDevice),
+                                    false,
+                                    p,
+                                    cx,
+                                ))
+                                .child(btn(
+                                    "确认移除",
+                                    "",
+                                    Action::Reign(Command::ConfirmForget),
+                                    false,
+                                    p,
+                                    cx,
+                                )),
+                        );
+                } else {
+                    content = content.child(
+                        afford("unpair", Action::Reign(Command::ForgetDevice), cx)
+                            .flex_none()
+                            .child(label("移除设备配对", 12., p.muted)),
+                    );
+                }
+            } else {
+                content = content
+                    .child(
+                        col()
+                            .flex_none()
+                            .gap_2()
+                            .child(title("服务器地址或连接链接", 13., p.muted))
+                            .child(self.account_input(
+                                Field::Server,
+                                "route://主机或 IP:8788",
+                                p,
+                                cx,
+                            )),
+                    )
+                    .child(
+                        row()
+                            .w_full()
+                            .flex_none()
+                            .justify_between()
+                            .child(title("SHA-256 指纹", 13., p.muted))
+                            .child(btn(
+                                "查看服务器指纹",
+                                "",
+                                Action::Reign(Command::Probe),
+                                false,
+                                p,
+                                cx,
+                            )),
+                    );
+                if let Some((addr, pin)) = &state.fingerprint
+                    && addr == state.field(Field::Server).value.trim()
+                {
+                    content = content.child(
+                        label(grouped(pin), 12., p.ink)
+                            .line_height(px(19.))
+                            .flex_none()
+                            .bg(rgb(p.soft))
+                            .p_2()
+                            .rounded(px(7.)),
+                    );
+                }
+                content=content.child(self.account_input(Field::Pin,"粘贴管理员提供的 64 位指纹",p,cx))
+                    .child(label("先核对管理员通过独立渠道提供的指纹，再输入账号密码。登录后可选择是否同步书库。",12.,p.muted).flex_none());
+            }
+            content = content.child(
+                col()
+                    .gap_1()
+                    .flex_none()
+                    .child(option(
+                        "在这台设备保持登录",
+                        state.remembered,
+                        Command::Remember,
+                        p,
+                        cx,
+                    ))
+                    .child(option(
+                        "仅使用 TCP",
+                        state.tcp_only,
+                        Command::OnlyTcp,
+                        p,
+                        cx,
+                    )),
+            );
             actions = actions
                 .child(btn(
                     "暂不登录",
@@ -197,8 +477,12 @@ impl Reader {
                     cx,
                 ))
                 .child(btn(
-                    "浏览器登录",
-                    "external",
+                    if state.has_link() {
+                        "核对链接"
+                    } else {
+                        "查看授权"
+                    },
+                    "right",
                     Action::Reign(Command::Login),
                     true,
                     p,
@@ -221,6 +505,18 @@ impl Reader {
                     s.account_command(Command::Close, cx);
                 }),
             ))
-            .child(content.child(actions))
+            .child(
+                frame
+                    .child(content)
+                    .when(!state.error.is_empty(), |d| {
+                        d.child(
+                            label(state.error.clone(), 12., p.accent)
+                                .max_h(px(38.))
+                                .overflow_hidden()
+                                .flex_none(),
+                        )
+                    })
+                    .child(actions),
+            )
     }
 }

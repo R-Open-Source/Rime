@@ -9,7 +9,7 @@ cargo build --locked --release -p rime --no-default-features  # Offline
 cargo build --locked --release -p rime --features online      # Online
 ~~~
 
-两个命令写入同一个输出路径。先复制需要保留的上一版再切换，或使用不同 `CARGO_TARGET_DIR`。可执行文件加 `--edition` 显示当前版本类型。Offline 排除 Reign 和 Route，Online 通过锁定的 Reign SDK 拉取官方运行库，参考[版本与校验](https://github.com/R-Open-Source/Reign/blob/v0.4.0-pre.1/docs/route-sdk.md)。
+两个命令写入同一个输出路径。先复制需要保留的上一版再切换，或使用不同 `CARGO_TARGET_DIR`。可执行文件加 `--edition` 显示当前版本类型。Offline 排除 Reign 和 Route，Online 通过锁定的 Reign SDK 拉取官方运行库，参考[版本与校验](https://github.com/R-Open-Source/Reign/blob/v0.5.1-pre.1/docs/route-sdk.md)。
 
 macOS 需可用的 Swift 编译器和 macOS SDK。使用 `RIME_EDITION=online ./scripts/macos.sh` 或 `RIME_EDITION=offline ./scripts/macos.sh`，它会生成临时签名的应用。Linux 和 Windows 可执行文件分别为 `target/release/rime` 和 `target/release/rime.exe`。命令行可接受多个文件路径，也可以直接在应用中导入。
 
@@ -76,6 +76,6 @@ open apps/ios/Rime.xcodeproj
 
 ## 连接同一书库
 
-先按[部署文档](sync.md)准备 Reign 0.4、签名服务包和可用的账号入口。Online 版桌面点「登录 Reign」，Android 和 PSP 点「登录」，iOS 点云朵。用同一账号完成授权后，逐台开启书库同步。保持登录选项默认关闭。两个版本都可不登录直接导入文件阅读。
+先按[部署文档](sync.md)准备 Reign 0.5.1-pre.1、签名服务包和可核对指纹的 Route 入口。Online 版桌面点「登录 Reign」，Android 和 PSP 点「登录」，iOS 点云朵。用同一账号完成授权后，逐台开启书库同步。保持登录选项默认关闭。手机可扫描通用码和设备专属码，桌面与 PICO 可粘贴完整链接。手机相机不可用时可改用粘贴。两个版本都可不登录直接导入文件阅读。
 
 读书时只推送当前书的阅读进度、书签和标记，避免其他设备的进度突然改变当前页面。返回书架时同步所有变更。已连接的应用从后台回到书架时也会刷新，正在编辑书名或阅读时不会切换当前内容。断网时先记到本地，下次连接后再重试。界面主题、字号和适宽模式属于设备设置，不计入书库同步。

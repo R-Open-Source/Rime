@@ -262,15 +262,36 @@ impl Render for Reader {
                 }
                 #[cfg(feature = "online")]
                 if s.sync.shown {
-                    if s.sync.issuer.composing() {
+                    if s.sync.input().composing() {
                         return;
                     }
                     if key == "escape" {
                         s.account_command(sync::Command::Close, cx);
-                    } else if s.sync.issuer.editing {
-                        if key == "enter" {
-                            s.account_command(sync::Command::Login, cx);
-                        } else if !s.sync.issuer.key(event, w, &s.focus, cx) {
+                    } else if s.sync.account.is_none() && !s.sync.connecting && !s.sync.saving {
+                        if s.sync.review.is_some() {
+                            // Avoid auto-approval on a held Enter, or edits to invisible fields.
+                            if key == "enter" && !event.is_held {
+                                s.account_command(sync::Command::Login, cx);
+                            }
+                        } else if key == "tab" {
+                            s.sync.tab(event.keystroke.modifiers.shift);
+                            w.notify_text_selection_changed(&s.focus);
+                            cx.notify();
+                        } else if key == "enter" {
+                            let cmd = if s.sync.login.is_some() {
+                                sync::Command::Submit
+                            } else if s.sync.entry == sync::Field::Server
+                                && s.sync.paired().is_none()
+                                && s.sync.field(sync::Field::Pin).value.is_empty()
+                            {
+                                sync::Command::Probe
+                            } else {
+                                sync::Command::Login
+                            };
+                            s.account_command(cmd, cx);
+                        } else if s.sync.input().editing
+                            && !s.sync.input().key(event, w, &s.focus, cx)
+                        {
                             return;
                         }
                     }

@@ -1,5 +1,6 @@
 //! Rime is a managed Reign service. Only authenticated reverse Route calls reach it.
 mod files;
+mod migrate;
 mod store;
 use reign_service::{
     Audit, Bootstrap, CallContext, LogEvent, LogLevel, Outcome,
@@ -176,7 +177,13 @@ async fn main() -> anyhow::Result<()> {
         workers: Arc::new(Semaphore::new(12)),
         spaces: Mutex::default(),
     };
-    bootstrap.serve(Arc::new(service)).await
+    let previous = bootstrap.resources()?.previous;
+    let service = Arc::new(service);
+    bootstrap
+        .serve_with_init(service.clone(), async move {
+            service.store.initialize(previous).await
+        })
+        .await
 }
 
 #[cfg(test)]

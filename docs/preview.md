@@ -8,7 +8,7 @@
 | Windows x64 | 2 个 ZIP、2 个 Setup.exe | 安装、覆盖安装、启动、快捷方式、卸载与保留用户文件 |
 | Linux x64、ARM64 | 每种架构 2 个 ZIP | 原生测试、更新器解压和可执行文件核对 |
 | Android、PICO Space Pro | 各 2 个 ARM64 APK | 本地签名、应用 ID、版本、架构、对齐、证书与更新目标 |
-| Reign 0.4 | Linux amd64 / arm64、macOS arm64 共 3 个签名服务包和一个 `publisher.pub` | 分别验签，核对目标、可执行文件、清单和发布者 |
+| Reign 0.5 · 清单 v3 | Linux amd64 / arm64、macOS arm64 共 3 个签名服务包和一个 `publisher.pub` | 分别验签，核对目标、可执行文件、清单和发布者 |
 | iOS | [独立工作流](../.github/workflows/ios.yml)按版本类型归档和验证 | iPhone、iPad 模拟器与未签名设备归档，不发布 IPA |
 
 完整发布有 24 个制品和一份 `SHA256SUMS`。Online 的更新 ZIP 与 APK 沿用旧文件名，Offline 加 `Offline-` 前缀。手动安装用的 DMG 与 Setup 文件名显式标示 `Online` 或 `Offline`。相同平台的两种版本共用数据目录和应用 ID。
@@ -17,7 +17,7 @@
 
 1. 更新工作区与锁文件、完整预览标签、应用版本、构建号及 `server/service.toml`。有服务改动时增加服务版本。同一应用的后续 Android 与 PICO 更新也要递增 `versionCode`。变更摘要写在 `docs/releases/<完整标签>.md`。
 2. 用 Python 3.11 或更新版本运行 `python3 -B scripts/test-preview.py`。检查两个功能组合的测试，运行 Android 和 iOS 工作流。核对 [Reign 的固定依赖](../Cargo.lock)、[Route 运行库许可](route/BINARY-LICENSE)和[链接例外](../ROUTE-EXCEPTION)。
-3. 运行 [Reign service verification](../.github/workflows/sync.yml)。两个原生 Linux 任务分别构建 musl 静态程序，在临时实例验收安装、升级、回滚、恢复、权限与双传输。只用核对了源码和工作流的成功构建。Mac 原生服务在 Apple 芯片的发布机上构建。
+3. 运行 [Reign service verification](../.github/workflows/sync.yml)。两个原生 Linux 任务分别构建 musl 静态程序，用隔离的 PostgreSQL 18 与 RustFS 验收安装、升级、回滚、恢复、权限与双传输。只用核对了源码和工作流的成功构建。Mac 原生服务在 Apple 芯片的发布机上构建。
 4. 只有发布时才使用本机签名身份。通用构建和测试使用一次性密钥。现有的 Reign 发布者、移动 Preview 证书与 Mac 正式更新密钥互相独立。发布凭据不进仓库、命令输出或 Actions。
 
 ## 在本机签名

@@ -48,9 +48,22 @@ class ReaderJourney {
     private fun checkEdition() {
         if (BuildConfig.FLAVOR == "online") {
             exact("登录")
-            waitFor("账号入口")
+            waitFor("服务器直连")
+            waitFor("查看服务器指纹")
+            compose.onNodeWithText("设备配对").assertExists()
+            compose.onNodeWithText("密码").assertDoesNotExist()
             compose.onNodeWithText("开启同步").assertDoesNotExist()
+            compose.onNodeWithText("扫码").assertExists()
+            compose.onNodeWithText("粘贴链接").assertExists()
             capture("account")
+            compose.onAllNodes(hasSetTextAction()).onFirst().performTextReplacement(
+                "route://example.org#sha256=" + "ab".repeat(32))
+            exact("核对链接")
+            waitFor("route://example.org:8788")
+            compose.onNodeWithText("确认并查看授权").assertExists()
+            compose.onNodeWithText("密码").assertDoesNotExist()
+            exact("返回")
+            waitFor("服务器直连")
             exact("返回书架")
         } else {
             compose.onNodeWithText("登录").assertDoesNotExist()
