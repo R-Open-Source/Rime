@@ -61,6 +61,26 @@ jobs:
           export RIME_TEST_SERVICE="$PWD/rime-server"
           ./scripts/reign-lab.sh
           RIME_TEST_TCP=1 ./scripts/reign-lab.sh
+      # Verify the same service binary on a newer host without changing
+      # the packaged SDK or granting access to the client's UDP endpoint.
+      - name: Check out Reign v0.5.1-pre.2 for compatibility
+        uses: actions/checkout@v4
+        with:
+          repository: R-Open-Source/Reign
+          ref: 614c0a2d5e93c23fd23daba4304036e22e375f3f
+          path: target/reign-compat
+          persist-credentials: false
+      - name: Verify both transports on Reign v0.5.1-pre.2
+        run: |
+          set -euo pipefail
+          export REIGN_SOURCE="$PWD/target/reign-compat"
+          export REIGN_BIN="$RUNNER_TEMP/Reign/target/debug"
+          CARGO_TARGET_DIR="$RUNNER_TEMP/Reign/target" cargo build --locked \
+            --manifest-path "$REIGN_SOURCE/Cargo.toml" -p reign -p reign-package -p reign-portal --bins
+          "$REIGN_BIN/reign" --version | grep -Fx 'reign 0.5.1-pre.2'
+          export RIME_TEST_SERVICE="$PWD/rime-server"
+          ./scripts/reign-lab.sh
+          RIME_TEST_TCP=1 ./scripts/reign-lab.sh
       - uses: actions/upload-artifact@v4
         with:
           name: service-${{ matrix.platform }}

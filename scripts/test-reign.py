@@ -13,6 +13,8 @@ import time
 from pathlib import Path
 from urllib.parse import urlencode
 
+import tomllib
+
 ROOT = Path(__file__).resolve().parents[1]
 REIGN = Path(os.environ.get("REIGN_SOURCE", ROOT.parent / "Reign")).resolve()
 BIN = Path(os.environ.get("REIGN_BIN", REIGN / "target/debug")).resolve()
@@ -359,8 +361,14 @@ def check(tmp):
 def exercise(tmp, payload, admin, csrf, host, admin_password, pin):
     import_file(admin, csrf, payload[:-1] + bytes([payload[-1] ^ 1]), status=400)
     ticket = import_file(admin, csrf, payload)
-    fields = e2e.Inputs(admin.call(f"{HOME}?preview={ticket}")).values
+    preview = admin.call(f"{HOME}?preview={ticket}")
+    fields = e2e.Inputs(preview).values
     assert fields["service"] == "rime"
+    # Reign 0.5.1-pre.2 may expose a QUIC peer IP and port per operation.
+    # A personal library needs only the authenticated user and space.
+    operations = tomllib.loads((ROOT / "server/service.toml").read_text())["operations"]
+    assert operations and all(not op.get("udp_source", False) for op in operations)
+    assert "QUIC 来源 IP" not in preview
     admin.call(HOME + "/action", dict(fields, action="install"), 303)
     wait_for(admin, lambda html: "运行中" in html)
     print(

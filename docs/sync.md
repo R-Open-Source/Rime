@@ -2,9 +2,19 @@
 
 只有 Online 版包含账号和同步。无论使用哪一版，导入、阅读、书签和本地进度都不需要登录。Rime 不提供书源或公共书库。
 
+## 宿主兼容性
+
+| Reign 宿主 | 可用的入口 | 安装方式 |
+| --- | --- | --- |
+| [0.5.1-pre.2](https://github.com/R-Open-Source/Reign/releases/tag/v0.5.1-pre.2) 与 0.5.1-pre.1 | 通用码、设备专属码、完整链接、手填地址和配对文件 | 安装 Rime 0.3 的 v3 服务包 |
+| 0.5.0-pre.3 | 手填地址和配对文件 | 使用同一份 v3 服务包 |
+| 0.4 | 旧版浏览器登录 | 先[离线迁移](#从-reign-04-升级)，再安装 v3 服务包并重新登录 |
+
+Rime 0.3.0 Preview 1 固定使用 0.5.1-pre.1 SDK。服务使用认证后的账号与空间，不申请 0.5.1-pre.2 新增的 [QUIC 来源地址权限](https://github.com/R-Open-Source/Reign/blob/v0.5.1-pre.2/docs/integration.md#可选的-udp-来源)。从 pre.1 升级到 pre.2 时保留原书库和配对配置，无需重新打包 Rime。
+
 ## 管理员安装
 
-1. 按 [Reign 0.5.1-pre.1 部署说明](https://github.com/R-Open-Source/Reign/blob/v0.5.1-pre.1/docs/deployment.md)准备 PostgreSQL 17 或 18、S3 兼容存储、Route 入口和账号。新实例先在管理入口完成首次管理员设置。Rime 使用宿主分配的数据库和文件接口，无需另开业务端口或把数据库凭据交给客户端。已有 0.4 数据时直接按下方说明迁移，跳过首次设置，勿先初始化新库。
+1. 按 [Reign 0.5.1-pre.2 部署说明](https://github.com/R-Open-Source/Reign/blob/v0.5.1-pre.2/docs/deployment.md)准备 PostgreSQL 17 或 18、S3 兼容存储、Route 入口和账号。新实例先在管理入口完成首次管理员设置。Rime 使用宿主分配的数据库和文件接口，无需另开业务端口或把数据库凭据交给客户端。已有 0.4 数据时直接按下方说明迁移，跳过首次设置，勿先初始化新库。
 2. 在 [Rime 预览发布页](https://github.com/R-Open-Source/Rime/releases) 选择与 **Reign 服务进程** 相同的平台。Docker 用 `linux-amd64` 或 `linux-arm64`，即使 Docker 宿主是 Mac。`macos-arm64` 仅用于按同一标签从源码构建的 Mac 原生 Reign 主机。核对发布页 `SHA256SUMS` 和可信渠道保存的发布者公钥。
 3. Rime 和 Remote 共用同一 Reign 发布者。已信任这个公钥的实例无需再添加。首次部署在 Reign 的 `REIGN_PUBLISHERS` 列表中加入下方公钥，多项使用英文逗号连接。保留其它已获准的发布者，按 Reign 部署说明使变更生效。
 4. 以管理员身份打开本机 Portal 的「服务中心」，导入 `rime-server-<版本>-<平台>.reign`。核对服务 ID `rime`、发布者、版本、读写权限和四个客户端，确认安装。看到「运行中」之后再登录。其它设备安装 Online 阅读器并准备好自己的账号入口。
@@ -62,7 +72,7 @@ Reign 记录调用与业务审计，可按请求 ID 关联。服务记录登记�
 
 ### 备份和恢复
 
-升级或恢复前在 Reign 服务数据页创建备份。按[灾备手册](https://github.com/R-Open-Source/Reign/blob/v0.5.1-pre.1/docs/recovery.md)另外保全 PostgreSQL、对象存储、状态目录和部署配置。迁移和恢复前确认有足够的存储空间，保留完整可回退的副本。
+升级或恢复前在 Reign 服务数据页创建备份。按[灾备手册](https://github.com/R-Open-Source/Reign/blob/v0.5.1-pre.2/docs/recovery.md)另外保全 PostgreSQL、对象存储、状态目录和部署配置。迁移和恢复前确认有足够的存储空间，保留完整可回退的副本。
 
 从服务数据页恢复 Rime 后，Reign 会撤销旧授权。使用相同账号重新登录，核对目标书库后开启同步。第一次同步会重新核对目录，已存在的原件不会重复传输。已确认的书名、删除状态和进度按备份恢复，未提交的修改、本地新增原件、有效书签和笔记仍会参与合并。若希望原样查阅恢复点，先用空白设备或新的 `RIME_HOME` 目录检查，再决定是否合并其它设备。
 
@@ -70,7 +80,7 @@ Reign 记录调用与业务审计，可按请求 ID 关联。服务记录登记�
 
 只用本地阅读的设备无需迁移。旧同步实例须由管理员安排停机，旧 v2 服务包无法在 v3 宿主运行。
 
-1. 停止旧宿主和所有服务，保留旧镜像、完整旧卷（包括 WAL、`managed/`）、原 `issuer`、发布公钥和配置。按 [Reign 离线迁移手册](https://github.com/R-Open-Source/Reign/blob/v0.5.1-pre.1/docs/recovery.md#从-sqlite-离线迁移)在只读副本上运行 `migrate-sqlite.py`。
+1. 停止旧宿主和所有服务，保留旧镜像、完整旧卷（包括 WAL、`managed/`）、原 `issuer`、发布公钥和配置。按 [Reign 离线迁移手册](https://github.com/R-Open-Source/Reign/blob/v0.5.1-pre.2/docs/recovery.md#从-sqlite-离线迁移)在只读副本上运行 `migrate-sqlite.py`。
 2. 用原 `issuer` 和发布者，在新的空 PostgreSQL 数据库与 S3 环境先执行 `reign import-legacy`，不要先运行 `init`。启动后在服务中心安装 Rime 0.3 的 v3 签名包。迁移会检查书库、原件分块、阅读位置、书签、笔记、最近删除和续传偏移。出现不认识的表或缺少原件时，保留导出数据并排查，勿手动改业务表。
 3. 核对账号与书目。旧授权已失效，读者在新版 Online 中重新验证指纹、登录并开启同步。确认进度、批注、最近删除和原件完整后再处理旧卷。若要退回，先停新环境并保留新写入，再用原生产快照及旧版整体恢复。
 
@@ -85,7 +95,7 @@ Reign 记录调用与业务审计，可按请求 ID 关联。服务记录登记�
 需要 Python 3.11 以上、Rust、Docker、带 Zstandard 支持的 PostgreSQL 17 或 18 工具和支持 AWS SigV4 的 curl。以普通用户运行。脚本在临时目录启动独立 PostgreSQL 集群，并创建仅监听本机、用内存卷的 RustFS 容器。不要传入生产凭据。
 
 ~~~sh
-# 指向单独检出的 Reign v0.5.1-pre.1 源码树
+# 指向单独检出的 Reign v0.5.1-pre.2 或 v0.5.1-pre.1 源码树
 export REIGN_SOURCE="$PWD/../Reign"
 cargo build --locked --manifest-path "$REIGN_SOURCE/Cargo.toml" -p reign -p reign-package -p reign-portal --bins
 cargo build --locked -p rime-server

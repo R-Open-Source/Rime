@@ -6,8 +6,9 @@ umask 077
 scratch=$(mktemp -d)
 container=""
 cleanup() {
-    if [[ -n "$container" ]]; then docker rm -f "$container" >/dev/null; fi
+    # A stopped container engine must not leave the temporary credentials behind.
     rm -rf "$scratch"
+    if [[ -n "$container" ]]; then docker rm -f "$container" >/dev/null; fi
 }
 trap cleanup EXIT
 export RUSTFS_ACCESS_KEY RUSTFS_SECRET_KEY
